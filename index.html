@@ -391,7 +391,7 @@ const cant = n => { const x=Number(n); return (n===''||n==null||isNaN(x))?'':
 const esc = s => String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const $ = id => document.getElementById(id);
 
-let YO='', D={art:[],cc:[],fol:[],seg:[],sap:[],amar:[]}, IDX=[];
+let YO='', D={art:[],cc:[],fol:[],seg:[],sap:[],amar:[],sol:[],solBaja:[]}, IDX=[];
 
 /* ── trae todo, de mil en mil: PostgREST no da mas por tanda ── */
 async function todo(tabla, cols, orden){
@@ -462,10 +462,14 @@ async function carga(){
   const amar = await todo('req_amarres','folio,num_req,serie');
   tx('Trayendo los centros de costo…');
   const cc = await todo('req_centros_costo','nombre',{c:'nombre'});
+  let sol=[];
+  try{ sol = await todo('req_solicitantes','nombre,activo',{c:'nombre'}); }catch(e){ sol=[]; }
 
   D.art = art.map(a=>[a.codigo_sap, a.articulo||'', a.um||'', a.origen||'']);
   D.fol = fol; D.sap = sap; D.amar = amar;
   D.cc  = cc.filter(x=>x.nombre).map(x=>x.nombre);
+  D.sol     = sol.filter(x=>x.nombre && x.activo!==false).map(x=>x.nombre);
+  D.solBaja = sol.filter(x=>x.nombre && x.activo===false).map(x=>x.nombre);
 
   IDX = D.art.map(a=>{ const n=nrm(a[1]);
     return {cod:a[0], nom:n, k:' '+n+' '+n.replace(/[^a-z0-9]+/g,' ')+' '}; });
@@ -518,8 +522,26 @@ function listasQueCrecen(){
   };
   const limpia = xs => [...new Set(xs.map(x=>(x||'').trim()).filter(x=>x.length>1))]
     .sort((a,b)=>a.localeCompare(b,'es'));
+
+  /* Centro de beneficio: lo que ya se ha capturado */
   pon('lCB', limpia(D.fol.map(f=>f.centro_benef)));
-  pon('lSO', limpia(D.fol.map(f=>f.solicita)));
+
+  /* Quién pidió: manda la lista revisada de la tabla req_solicitantes.
+     A eso se le suma lo que se vaya capturando, pero sin repetir a
+     alguien que ya esta en la lista escrito de otro modo: en el Excel
+     convivian 'Ing Fernando Alvarez' y 'Ing. Fernando Álvarez'. */
+  const clave = x => nrm(x).replace(/^ing\.?\s+/,'').replace(/\./g,'').trim();
+  const buenos = D.sol.slice();
+  /* Los dados de baja tambien cuentan para no volver a proponerlos:
+     salen en folios viejos, y sin esto reaparecerian como 'nombre
+     nuevo'. Asi se quedan fuera para siempre. */
+  const yaEsta = new Set(buenos.concat(D.solBaja).map(clave));
+  const extra  = limpia(D.fol.map(f=>f.solicita)).filter(x=>{
+    const k=clave(x);
+    if(!k || yaEsta.has(k)) return false;
+    yaEsta.add(k); return true;
+  });
+  pon('lSO', buenos.concat(extra).sort((a,b)=>a.localeCompare(b,'es')));
 }
 
 /* ══════════ NAVEGACIÓN ══════════ */
