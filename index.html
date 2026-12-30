@@ -607,6 +607,197 @@ function listasQueCrecen(){
   pon('lSO', buenos.concat(extra).sort((a,b)=>a.localeCompare(b,'es')));
 }
 
+/* ══════════════════════════════════════════════════════════════
+   Exportar la requisición al Excel de siempre.
+
+   Cómo funciona: un .xlsx es un ZIP con XML adentro. En el repo
+   viven cuatro plantillas (1 a 4 hojas) sacadas de la hoja
+   REQUISICION del Req_CIE.xlsm, con marcadores {{…}} en lugar de
+   los datos. Aquí se abre el ZIP, se cambian los marcadores por
+   lo capturado y se vuelve a cerrar. Por eso el archivo sale
+   idéntico al de siempre: formato, logos, firmas y todo.
+
+   Sin librerías: se usa DecompressionStream/CompressionStream,
+   que Chrome trae de fábrica. Si el navegador no las tuviera,
+   se arma el ZIP sin comprimir, que Excel también abre.
+   ══════════════════════════════════════════════════════════════ */
+
+const XLS_POR_HOJA = 14;          // los renglones que trae el formato
+const XLS_MAX_HOJAS = 4;
+
+/* ---------- CRC32, que el ZIP exige ---------- */
+const _crcTabla = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(buf) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < buf.length; i++) c = _crcTabla[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+async function _inflar(datos) {
+  const ds = new DecompressionStream('deflate-raw');
+  const r = new Response(new Blob([datos]).stream().pipeThrough(ds));
+  return new Uint8Array(await r.arrayBuffer());
+}
+async function _desinflar(datos) {
+  if (typeof CompressionStream === 'undefined') return null;
+  const cs = new CompressionStream('deflate-raw');
+  const r = new Response(new Blob([datos]).stream().pipeThrough(cs));
+  return new Uint8Array(await r.arrayBuffer());
+}
+
+/* ---------- abrir el ZIP ---------- */
+async function zipAbre(buffer) {
+  const b = new Uint8Array(buffer), dv = new DataView(b.buffer);
+  /* el directorio central vive al final; se busca su firma hacia atrás */
+  let fin = -1;
+  for (let i = b.length - 22; i >= 0 && i > b.length - 65558; i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) { fin = i; break; }
+  }
+  if (fin < 0) throw new Error('El archivo de plantilla no se ve como un Excel válido.');
+  const cuantos = dv.getUint16(fin + 10, true);
+  let p = dv.getUint32(fin + 16, true);
+  const salida = [];
+  for (let k = 0; k < cuantos; k++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('Plantilla dañada.');
+    const metodo = dv.getUint16(p + 10, true);
+    const compLen = dv.getUint32(p + 20, true);
+    const crudoLen = dv.getUint32(p + 24, true);
+    const nLen = dv.getUint16(p + 28, true);
+    const eLen = dv.getUint16(p + 30, true);
+    const cLen = dv.getUint16(p + 32, true);
+    const desplazamiento = dv.getUint32(p + 42, true);
+    const nombre = new TextDecoder().decode(b.subarray(p + 46, p + 46 + nLen));
+    /* el encabezado local dice cuánto ocupan sus propios campos */
+    const lnLen = dv.getUint16(desplazamiento + 26, true);
+    const leLen = dv.getUint16(desplazamiento + 28, true);
+    const ini = desplazamiento + 30 + lnLen + leLen;
+    salida.push({ nombre, metodo, datos: b.subarray(ini, ini + compLen), crudoLen });
+    p += 46 + nLen + eLen + cLen;
+  }
+  return salida;
+}
+
+/* ---------- volver a cerrar el ZIP ---------- */
+async function zipCierra(piezas) {
+  const te = new TextEncoder();
+  const locales = [], central = [];
+  let desplazamiento = 0;
+  for (const p of piezas) {
+    const nombre = te.encode(p.nombre);
+    let datos = p.crudo, metodo = 8;
+    const apretado = await _desinflar(p.crudo);
+    if (apretado && apretado.length < p.crudo.length) datos = apretado;
+    else { datos = p.crudo; metodo = 0; }
+    const crc = crc32(p.crudo);
+    const lh = new Uint8Array(30 + nombre.length);
+    const ldv = new DataView(lh.buffer);
+    ldv.setUint32(0, 0x04034b50, true); ldv.setUint16(4, 20, true);
+    ldv.setUint16(6, 0, true); ldv.setUint16(8, metodo, true);
+    ldv.setUint16(10, 0, true); ldv.setUint16(12, 0x21, true);
+    ldv.setUint32(14, crc, true); ldv.setUint32(18, datos.length, true);
+    ldv.setUint32(22, p.crudo.length, true); ldv.setUint16(26, nombre.length, true);
+    ldv.setUint16(28, 0, true); lh.set(nombre, 30);
+    locales.push(lh, datos);
+
+    const ch = new Uint8Array(46 + nombre.length);
+    const cdv = new DataView(ch.buffer);
+    cdv.setUint32(0, 0x02014b50, true); cdv.setUint16(4, 20, true);
+    cdv.setUint16(6, 20, true); cdv.setUint16(8, 0, true);
+    cdv.setUint16(10, metodo, true); cdv.setUint16(12, 0, true);
+    cdv.setUint16(14, 0x21, true); cdv.setUint32(16, crc, true);
+    cdv.setUint32(20, datos.length, true); cdv.setUint32(24, p.crudo.length, true);
+    cdv.setUint16(28, nombre.length, true); cdv.setUint32(42, desplazamiento, true);
+    ch.set(nombre, 46);
+    central.push(ch);
+    desplazamiento += lh.length + datos.length;
+  }
+  const centralLargo = central.reduce((a, x) => a + x.length, 0);
+  const fin = new Uint8Array(22), fdv = new DataView(fin.buffer);
+  fdv.setUint32(0, 0x06054b50, true);
+  fdv.setUint16(8, piezas.length, true); fdv.setUint16(10, piezas.length, true);
+  fdv.setUint32(12, centralLargo, true); fdv.setUint32(16, desplazamiento, true);
+  return new Blob([...locales, ...central, fin],
+    { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+
+/* ---------- escapar lo que va al XML ---------- */
+const xmlSeguro = s => String(s == null ? '' : s)
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;').replace(/\x00-\x08|\x0b|\x0c|\x0e-\x1f/g, '');
+
+/* ---------- lo que se ve en el Excel ---------- */
+function armaValores(f, partidas, nHojas) {
+  const v = {
+    FOLIO: f.folio == null ? '' : String(f.folio),
+    CC: f.centro_costo || '', CB: f.centro_benef || '',
+    PRESU: f.presupuesto || '', FECHA: f.fechaTexto || '',
+    REQSAP: f.num_req || '', SOLIC: f.solicita || '',
+    FECHAREQ: '',
+    NORMAL:  (f.prioridad === 'Urgente' ? '' : 'NORMAL'),
+    URGENTE: (f.prioridad === 'Urgente' ? 'URGENTE   ********' : ''),
+  };
+  for (let h = 1; h <= XLS_MAX_HOJAS; h++) {
+    v['PAG' + h] = nHojas > 1 ? `${h}/${nHojas}` : '1/1';
+    const suyas = partidas.slice((h - 1) * XLS_POR_HOJA, h * XLS_POR_HOJA);
+    for (let i = 0; i < XLS_POR_HOJA; i++) {
+      const p = suyas[i], P = `H${h}_`, k = i + 1;
+      v[P + 'N' + k] = p ? String((h - 1) * XLS_POR_HOJA + k) : '';
+      v[P + 'C' + k] = p ? (p.codigo_sap || '') : '';
+      v[P + 'Q' + k] = p ? String(p.cantidad ?? '') : '';
+      v[P + 'U' + k] = p ? (p.um || '') : '';
+      v[P + 'D' + k] = p ? (p.descripcion || '') : '';
+      v[P + 'P' + k] = p ? (p.no_parte || '') : '';
+    }
+    /* el comentario solo en la primera hoja */
+    v[P_COMENT(h)] = h === 1 ? (f.comentarios || '') : '';
+  }
+  return v;
+}
+const P_COMENT = h => `H${h}_COMENT`;
+
+/* ---------- lo que se llama desde el botón ---------- */
+async function exportaExcel(folio, partidas) {
+  const usadas = partidas.filter(p => (p.descripcion || '').trim());
+  const nHojas = Math.max(1, Math.ceil(usadas.length / XLS_POR_HOJA));
+  if (nHojas > XLS_MAX_HOJAS)
+    throw new Error(`Son ${usadas.length} partidas y el formato llega a ` +
+      `${XLS_POR_HOJA * XLS_MAX_HOJAS}. Divídela en dos requisiciones.`);
+
+  const r = await fetch(`plantilla_${nHojas}.xlsx`, { cache: 'force-cache' });
+  if (!r.ok) throw new Error('No se encontró la plantilla del formato (plantilla_' + nHojas + '.xlsx).');
+  const piezas = await zipAbre(await r.arrayBuffer());
+
+  const vals = armaValores(folio, usadas, nHojas);
+  const td = new TextDecoder(), te = new TextEncoder();
+  const salida = [];
+  for (const p of piezas) {
+    let crudo = p.metodo === 8 ? await _inflar(p.datos) : p.datos;
+    if (/^xl\/worksheets\/sheet\d+\.xml$/.test(p.nombre)) {
+      let xml = td.decode(crudo);
+      xml = xml.replace(/\{\{([A-Z0-9_]+)\}\}/g,
+        (todo, clave) => clave in vals ? xmlSeguro(vals[clave]) : '');
+      crudo = te.encode(xml);
+    }
+    salida.push({ nombre: p.nombre, crudo });
+  }
+  const blob = await zipCierra(salida);
+  const nombre = `Requisicion_${folio.folio || 'sin_folio'}.xlsx`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = nombre; document.body.appendChild(a);
+  a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  return { nombre, hojas: nHojas, partidas: usadas.length };
+}
+
 /* ══════════ TEMA CLARO / OSCURO ══════════ */
 function ponTema(t){
   const osc = (t === 'oscuro');
@@ -810,7 +1001,19 @@ $('bSave').onclick = async ()=>{
       '<td>Folio</td><td><b style="font-size:17px">'+f.folio+'</b></td></tr>'+
       '<tr><td>Partidas</td><td>'+u.length+(alta?' · '+alta+' marcada(s) para alta':'')+'</td></tr>'+
       '<tr><td>A nombre de</td><td>'+esc(YO)+'</td></tr>'+
-      '<tr><td>Fecha</td><td>'+fx($('fFecha').value)+'</td></tr></table></div>';
+      '<tr><td>Fecha</td><td>'+fx($('fFecha').value)+'</td></tr></table>'+
+      '<div style="margin-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">'+
+      '<button class="btn" id="bXls">Descargar Excel</button>'+
+      '<span id="xlsAviso" style="font-size:12.5px;color:var(--tx2)"></span></div></div>';
+    /* lo recién guardado, listo para el formato de siempre */
+    const paraXls = {
+      folio: f.folio, centro_costo: f.centro_costo, centro_benef: f.centro_benef,
+      presupuesto: f.presupuesto, prioridad: f.prioridad, solicita: f.solicita,
+      comentarios: f.comentarios, fechaTexto: fx(f.fecha), num_req: ''
+    };
+    const filasXls = u.map(p=>({codigo_sap:p.sap, descripcion:p.desc,
+                                cantidad:p.cant, um:p.um, no_parte:''}));
+    $('bXls').onclick = () => bajaExcel($('bXls'), $('xlsAviso'), paraXls, filasXls);
 
     P=Array.from({length:MIN_FILAS},()=>({sap:'',desc:'',cant:'',um:''}));
     ['fCB','fSO','fCM'].forEach(x=>$(x).value='');
@@ -843,6 +1046,22 @@ function masAlBajar(claveTope, cajaSel, repinta){
       if(TOPE[claveTope]!==antes) repinta();
     }
   });
+}
+
+/* El mismo botón sirve al guardar y al abrir un folio viejo. */
+async function bajaExcel(boton, aviso, folio, partidas){
+  const antes = boton.textContent;
+  boton.disabled = true; boton.textContent = 'Armando…';
+  if(aviso) aviso.textContent = '';
+  try{
+    const r = await exportaExcel(folio, partidas);
+    if(aviso) aviso.textContent = r.nombre + ' · ' + r.partidas + ' partida' +
+      (r.partidas===1?'':'s') + ' en ' + r.hojas + ' hoja' + (r.hojas===1?'':'s');
+  }catch(e){
+    if(aviso){ aviso.textContent = e.message || e; aviso.style.color = 'var(--bad)'; }
+    else alert(e.message || e);
+  }
+  boton.disabled = false; boton.textContent = antes;
 }
 
 /* ══════════ FOLIOS ══════════ */
@@ -926,6 +1145,9 @@ async function abreFolio(folio){
 
     let h = '';
     if(f){
+      h += '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:16px">'+
+           '<button class="btn" id="cjXls">Descargar Excel</button>'+
+           '<span id="cjXlsAviso" style="font-size:12.5px;color:var(--tx2)"></span></div>';
       h += '<h3>Datos del folio</h3><div class="meta">'+
         '<div><b>Fecha</b>'+fx(f.fecha)+'</div>'+
         '<div><b>Centro de costo</b>'+esc(f.centro_costo||'—')+'</div>'+
@@ -991,6 +1213,103 @@ async function abreFolio(folio){
       }).join('');
     }
     $('cjC').innerHTML = h;
+    if($('cjXls') && f){
+      $('cjXls').onclick = () => bajaExcel($('cjXls'), $('cjXlsAviso'),
+        {folio:f.folio, centro_costo:f.centro_costo, centro_benef:f.centro_benef,
+         presupuesto:f.presupuesto, prioridad:f.prioridad||'Normal', solicita:f.solicita,
+         comentarios:f.comentarios, fechaTexto:fx(f.fecha),
+         num_req:(f.requisiciones||'').split(',')[0].trim()},
+        P.map(x=>({codigo_sap:x.codigo_sap, descripcion:x.descripcion,
+                   cantidad:x.cantidad, um:x.um, no_parte:x.no_parte})));
+    }
+  }catch(err){
+    $('cjC').innerHTML = '<div class="err">No se pudo traer el detalle: '+esc(err.message||err)+'</div>';
+  }
+}
+
+/* ══════════ DETALLE DE UNA REQUISICIÓN DE SAP ══════════ */
+async function abreReq(numReq){
+  const r = D.sap.find(x=>+x.num_req===numReq) || {};
+  $('cjT').textContent = (r.serie? r.serie+' - ' : '') + numReq;
+  $('cjS').textContent = [fx(r.fecha), r.solicitante, 'requisición de SAP']
+                          .filter(Boolean).join(' · ');
+  $('cjC').innerHTML = '<div style="display:flex;gap:11px;align-items:center;color:var(--tx3);'+
+    'font-size:13px;padding:30px 0;justify-content:center"><div class="sp"></div>Trayendo el detalle…</div>';
+  $('cajon').classList.add('on'); $('velo').classList.add('on');
+
+  try{
+    const [par, am] = await Promise.all([
+      sb.from('req_sap_partidas')
+        .select('linea,codigo_sap,descripcion,cantidad,pendiente,convertida,um,precio,total,estado,num_oc')
+        .eq('num_req',numReq).order('linea'),
+      sb.from('req_amarres').select('folio,serie,origen,confirmado').eq('num_req',numReq)
+    ]);
+    if(par.error) throw par.error;
+    const P = par.data||[], A = (am.error? [] : (am.data||[]));
+
+    const est = r.cancelada ? ['CANCELADA','p-ba']
+              : r.estado==='O' ? ['abierta','p-wa'] : ['cerrada','p-ok'];
+    const falta = P.filter(x=>+x.pendiente>0);
+    const ocs   = [...new Set(P.map(x=>x.num_oc).filter(Boolean))];
+
+    let h = '<h3>La requisición</h3>'+
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">'+
+        '<span class="pill '+est[1]+'">'+est[0]+'</span>'+
+        (falta.length? '<span class="pill p-wa">'+falta.length+' sin surtir</span>':'')+
+        (ocs.length? '<span class="pill p-ac">'+ocs.length+' orden'+(ocs.length===1?'':'es')+
+          ' de compra</span>':'<span class="pill p-ne">sin orden de compra</span>')+
+      '</div>'+
+      '<div class="meta">'+
+        '<div><b>Serie</b>'+esc(r.serie||'—')+'</div>'+
+        '<div><b>Fecha</b>'+(fx(r.fecha)||'—')+'</div>'+
+        '<div><b>Días</b>'+(dias(r.fecha)!==''?dias(r.fecha):'—')+'</div>'+
+        '<div><b>Solicitante</b>'+esc(r.solicitante||'—')+'</div>'+
+        '<div><b>Importe</b>'+(mny(r.monto)||'—')+'</div>'+
+        '<div><b>Partidas surtidas</b>'+(r.lineas_conv||0)+' de '+(r.lineas_total||0)+'</div>'+
+      '</div>';
+
+    /* de qué folios salió */
+    h += '<h3>De dónde salió</h3>';
+    if(!A.length){
+      h += '<div class="note" style="margin:0">Esta requisición <b>no está amarrada a ningún folio</b> '+
+           'de prerequisición. O se abrió directo en SAP, o todavía no se amarra aquí.</div>';
+    } else {
+      h += '<div style="display:flex;gap:9px;flex-wrap:wrap">'+ A.map(a=>
+        '<button class="btn gh" data-folio="'+a.folio+'" style="font-size:12.5px;padding:7px 14px">'+
+        'Folio '+a.folio+'</button>').join('') +'</div>'+
+        '<div class="hint" style="margin:9px 0 0">Haz clic para pasar al folio.</div>';
+    }
+
+    /* las partidas */
+    h += '<h3>Partidas en SAP · '+P.length+'</h3>';
+    h += P.length ? '<div style="border:1px solid var(--line);border-radius:8px;overflow:hidden">'+
+      '<table><thead><tr><th style="width:30px">#</th><th style="width:92px">Código</th>'+
+      '<th>Descripción</th><th style="width:62px">Cant</th><th style="width:62px">Falta</th>'+
+      '<th style="width:74px">UM</th><th style="width:82px">Importe</th>'+
+      '<th style="width:72px">OC</th></tr></thead><tbody>'+
+      P.map(x=>'<tr'+(+x.pendiente>0?' style="background:var(--warnbg)"':'')+'>'+
+        '<td class="nn">'+x.linea+'</td>'+
+        '<td class="mono" style="color:'+(x.codigo_sap?'var(--acc)':'var(--tx3)')+'">'+
+          (x.codigo_sap||'—')+'</td>'+
+        '<td>'+esc(x.descripcion||'')+'</td>'+
+        '<td style="text-align:right">'+cant(x.cantidad)+'</td>'+
+        '<td style="text-align:right;color:'+(+x.pendiente>0?'var(--warn)':'var(--tx3)')+
+          ';font-weight:'+(+x.pendiente>0?'600':'400')+'">'+(+x.pendiente>0?cant(x.pendiente):'—')+'</td>'+
+        '<td>'+esc(x.um||'')+'</td>'+
+        '<td style="text-align:right">'+(mny(x.total)||'—')+'</td>'+
+        '<td class="mono">'+(x.num_oc||'—')+'</td></tr>').join('')+
+      '</tbody></table></div>'
+      : '<div class="empty"><b>Sin partidas</b>No se bajaron las partidas de esta requisición</div>';
+
+    if(falta.length)
+      h += '<div class="note" style="margin:14px 0 0;border-left-color:var(--warn);'+
+           'background:var(--warnbg)"><b>Falta por surtir:</b> '+
+           falta.map(x=>cant(x.pendiente)+' '+esc(x.um||'')+' de '+esc((x.descripcion||'').slice(0,46))).join(' · ')+
+           '</div>';
+
+    $('cjC').innerHTML = h;
+    $('cjC').querySelectorAll('[data-folio]').forEach(b=>
+      b.onclick=()=>{ cierraCajon(); setTimeout(()=>abreFolio(+b.dataset.folio), 240); });
   }catch(err){
     $('cjC').innerHTML = '<div class="err">No se pudo traer el detalle: '+esc(err.message||err)+'</div>';
   }
@@ -1024,7 +1343,8 @@ function pintaSeg(){
   $('tReq').innerHTML = ver.length ? ver.map(x=>{
     const est = x.cancelada ? ['CANCELADA','p-ba'] : x.estado==='O' ? ['abierta','p-wa'] : ['cerrada','p-ok'];
     const fo = conFolio.get(x.num_req);
-    return '<tr><td class="tag">'+esc(x.serie)+'</td><td><b class="mono">'+x.num_req+'</b></td>'+
+    return '<tr class="clic" data-req="'+x.num_req+'"><td class="tag">'+esc(x.serie)+'</td>'+
+      '<td><b class="mono">'+x.num_req+'</b></td>'+
       '<td>'+fx(x.fecha)+'</td><td style="color:var(--tx3)">'+dias(x.fecha)+'</td>'+
       '<td style="font-size:12px">'+esc(x.solicitante||'')+'</td>'+
       '<td>'+(x.lineas_conv||0)+' / '+(x.lineas_total||0)+'</td>'+
@@ -1032,10 +1352,11 @@ function pintaSeg(){
       '<td>'+(fo?'<span class="pill p-ac">'+fo.join(', ')+'</span>':'<span style="color:var(--tx3)">—</span>')+'</td>'+
       '<td><span class="pill '+est[1]+'">'+est[0]+'</span></td></tr>';
   }).join('') : '<tr><td colspan="9"><div class="empty"><b>Nada con ese filtro</b>Prueba quitando alguno</div></td></tr>';
-  $('segN').textContent = ver.length<r.length
-      ? 'Viendo '+num(ver.length)+' de '+num(r.length)+' · baja para traer más.'
-      : num(r.length)+' requisición(es)';
+  $('segN').textContent = (ver.length<r.length
+      ? 'Viendo '+num(ver.length)+' de '+num(r.length)+' · baja para traer más. '
+      : num(r.length)+' requisición(es). ') + 'Haz clic en una para ver sus partidas.';
   masAlBajar('seg','#seg .wrap', pintaSeg);
+  $('tReq').querySelectorAll('tr.clic').forEach(tr=>tr.onclick=()=>abreReq(+tr.dataset.req));
 
   /* lo que falta atender */
   const canceladasAmarradas = D.sap.filter(x=>x.cancelada && conFolio.has(x.num_req));
