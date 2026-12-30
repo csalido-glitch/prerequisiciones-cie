@@ -229,7 +229,7 @@ tbody tr:hover{background:#f4f8ff}
     <div class="tools">
       <div class="fld" style="max-width:190px"><label>Centro de costo</label><select id="flCC"><option>Todos</option></select></div>
       <div class="fld" style="max-width:170px"><label>Estado</label><select id="flES">
-        <option>Todos</option><option>Sin requisicion</option><option>Parcial</option><option>Completa</option></select></div>
+        <option>Todos</option><option>Sin requisición</option><option>Parcial</option><option>Completa</option></select></div>
       <div class="fld" style="max-width:190px"><label>Capturó</label><select id="flW"><option>Todos</option></select></div>
       <div class="fld" style="max-width:150px"><label>Año</label><select id="flA"><option>Todos</option></select></div>
       <div class="fld" style="max-width:220px"><label>Buscar</label><input id="flQ" placeholder="folio, quién pidió, requisición"></div>
@@ -658,7 +658,7 @@ $('bSave').onclick = async ()=>{
     $('sigF').textContent = f.folio+1;
     D.fol.unshift({folio:f.folio, fecha:f.fecha, centro_costo:f.centro_costo,
       capturado_por:f.capturado_por||YO, n_partidas:u.length, n_sin_codigo:alta,
-      n_requisiciones:0, requisiciones:null, dias:0, estado:'Sin requisicion', historico:false,
+      n_requisiciones:0, requisiciones:null, dias:0, estado:'Sin requisición', historico:false,
       solicita:f.solicita, presupuesto:f.presupuesto});
     pintaFol();
   }catch(err){
@@ -688,7 +688,7 @@ function pintaFol(){
   const r=filtraFol();
   $('kFol').innerHTML =
     kpi(num(D.fol.length),'Folios capturados','desde el primero de 2026')+
-    kpi(num(D.fol.filter(f=>f.estado==='Sin requisicion').length),'Sin requisición','no se han abierto en SAP')+
+    kpi(num(D.fol.filter(f=>f.estado==='Sin requisición').length),'Sin requisición','no se han abierto en SAP')+
     kpi(num(D.fol.filter(f=>f.estado==='Parcial').length),'Parciales','falta amarrar partidas')+
     kpi(num(D.fol.reduce((a,f)=>a+(+f.n_sin_codigo||0),0)),'Partidas sin código','pendientes de alta');
 
@@ -753,7 +753,7 @@ function pintaSeg(){
   const abiertasAmarradas   = D.sap.filter(x=>x.estado==='O' && !x.cancelada && conFolio.has(x.num_req));
   const faltanPartidas      = D.sap.filter(x=>conFolio.has(x.num_req) && !x.cancelada &&
                                 (+x.lineas_total||0) > (+x.lineas_conv||0));
-  const sinReq = D.fol.filter(f=>f.estado==='Sin requisicion');
+  const sinReq = D.fol.filter(f=>f.estado==='Sin requisición');
   const bloque=(t,n,d,cl)=>'<div class="kpi" style="box-shadow:none"><div class="n" style="color:var(--'+cl+')">'+
     num(n)+'</div><div class="l">'+t+'</div><div class="d">'+d+'</div></div>';
   $('pend').innerHTML='<div class="kpis" style="margin:0">'+
