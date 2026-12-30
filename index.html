@@ -122,6 +122,33 @@ tbody tr:hover{background:#f4f8ff}
 @keyframes gira{to{transform:rotate(360deg)}}
 .err{background:var(--badbg);border:1px solid #f3c6c6;color:var(--bad);padding:11px 15px;
   border-radius:7px;font-size:12.5px;margin-bottom:14px}
+/* ---- cajon lateral del detalle del folio ---- */
+#velo{position:fixed;inset:0;background:#0f1b2e55;z-index:60;opacity:0;
+  pointer-events:none;transition:opacity .18s}
+#velo.on{opacity:1;pointer-events:auto}
+#cajon{position:fixed;top:0;right:0;bottom:0;width:min(680px,94vw);background:var(--panel);
+  border-left:1px solid var(--line);z-index:61;transform:translateX(102%);
+  transition:transform .22s ease;display:flex;flex-direction:column;
+  box-shadow:-14px 0 40px #0f1b2e1f}
+#cajon.on{transform:none}
+#cajon .cab{padding:16px 20px;border-bottom:1px solid var(--line);background:var(--panel2);
+  display:flex;align-items:flex-start;gap:14px}
+#cajon .cab h2{margin:0;font-size:16px}
+#cajon .cab .x{margin-left:auto;background:none;border:none;font-size:22px;color:var(--tx3);
+  cursor:pointer;line-height:1;padding:0 4px}
+#cajon .cab .x:hover{color:var(--tx)}
+#cajon .cue{padding:18px 20px;overflow:auto;flex:1}
+#cajon h3{font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--tx2);
+  margin:22px 0 9px;font-weight:600}
+#cajon h3:first-child{margin-top:0}
+#cajon table{font-size:12.5px}
+#cajon .meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:11px}
+#cajon .meta div{background:var(--panel2);border:1px solid var(--line2);border-radius:7px;padding:9px 12px}
+#cajon .meta b{display:block;font-size:10.5px;color:var(--tx3);text-transform:uppercase;
+  letter-spacing:.5px;font-weight:600;margin-bottom:2px}
+tbody tr.clic{cursor:pointer}
+tbody tr.clic:hover{background:#eaf2ff}
+.vermas{text-align:center;padding:13px;color:var(--tx3);font-size:12.5px}
 @media(max-width:700px){main{padding:14px}.kpi .n{font-size:22px}}
 </style>
 </head>
@@ -161,7 +188,7 @@ tbody tr:hover{background:#f4f8ff}
 </header>
 
 <nav>
-  <button class="on" data-p="nueva">Nueva prerequisición</button>
+  <button class="on" data-p="nueva">Nueva Requisición</button>
   <button data-p="folios">Folios</button>
   <button data-p="seg">Seguimiento SAP</button>
   <button data-p="cat">Catálogo</button>
@@ -180,12 +207,12 @@ tbody tr:hover{background:#f4f8ff}
       <div class="fld"><label>Folio</label><input id="fFolio" readonly value="se asigna al guardar"></div>
       <div class="fld"><label>Fecha</label><input type="date" id="fFecha"></div>
       <div class="fld"><label>Centro de costo</label><select id="fCC"></select></div>
-      <div class="fld"><label>Centro de beneficio</label><input id="fCB" placeholder="M-193, Molino 2, …"></div>
+      <div class="fld"><label>Centro de beneficio</label><input id="fCB" list="lCB" autocomplete="off" placeholder="M-193, Molino 2, …"><datalist id="lCB"></datalist></div>
     </div>
     <div class="row" style="margin-top:14px">
       <div class="fld"><label>Presupuesto</label><select id="fPP"></select></div>
       <div class="fld"><label>Prioridad</label><select id="fPR"><option>Normal</option><option>Urgente</option></select></div>
-      <div class="fld" style="flex:2"><label>Quién pidió el material</label><input id="fSO" placeholder="Armando García, Cuauhtémoc Meraz, …"></div>
+      <div class="fld" style="flex:2"><label>Quién pidió el material</label><input id="fSO" list="lSO" autocomplete="off" placeholder="Armando García, Cuauhtémoc Meraz, …"><datalist id="lSO"></datalist></div>
     </div>
     <div class="row" style="margin-top:14px">
       <div class="fld" style="flex:1"><label>Comentarios</label><textarea id="fCM" rows="2"></textarea></div>
@@ -302,6 +329,15 @@ tbody tr:hover{background:#f4f8ff}
 </section>
 
 </main>
+
+<div id="velo"></div>
+<aside id="cajon">
+  <div class="cab">
+    <div><h2 id="cjT">Folio</h2><div class="sub" id="cjS" style="color:var(--tx3);font-size:12px"></div></div>
+    <button class="x" id="cjX">&times;</button>
+  </div>
+  <div class="cue" id="cjC"></div>
+</aside>
 </div>
 
 <!-- Libreria de Supabase, metida en el archivo a proposito: si la red de la
@@ -339,8 +375,19 @@ const fx = s => { if(!s) return '';
   const d=(s instanceof Date)?s:new Date(s+'T00:00:00');
   return d.getDate()+'-'+MES[d.getMonth()]+'-'+(''+d.getFullYear()).slice(2); };
 const dias = s => s? Math.round((HOY-new Date(s+'T00:00:00'))/86400000) : '';
-const num = n => (n===''||n==null)?'':Number(n).toLocaleString('es-MX',{maximumFractionDigits:0});
-const mny = n => (n===''||n==null||!+n)?'':'$'+Number(n).toLocaleString('es-MX',{maximumFractionDigits:0});
+/* Separador de miles con coma SIEMPRE. Antes usaba el idioma del
+   navegador y en un Chrome en español de España salia con punto. */
+function miles(n, dec){
+  if(n===''||n==null||isNaN(Number(n))) return '';
+  const x=Number(n);
+  const t=(dec? x.toFixed(dec) : String(Math.round(x))).split('.');
+  t[0]=t[0].replace(/\B(?=(\d{3})+(?!\d))/g,',');
+  return t.join('.');
+}
+const num = n => miles(n);
+const mny = n => (n===''||n==null||!+n)?'':'$'+miles(n);
+const cant = n => { const x=Number(n); return (n===''||n==null||isNaN(x))?'':
+  miles(x, (x%1===0)?0:2); };
 const esc = s => String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const $ = id => document.getElementById(id);
 
@@ -444,6 +491,7 @@ function armaListas(){
     selPP.add(o);
   }
 
+  listasQueCrecen();
   [...new Set(D.fol.map(f=>f.capturado_por).filter(Boolean))].sort()
     .forEach(w=>flW.add(new Option(w.split('@')[0], w)));
   [...new Set(D.fol.map(f=>(f.fecha||'').slice(0,4)).filter(Boolean))].sort().reverse()
@@ -454,10 +502,24 @@ function armaListas(){
     .forEach(o=>cO.add(new Option(o,o)));
 
   $('fFecha').value = iso(HOY);
-  $('nArt').textContent = D.art.length.toLocaleString('es-MX');
-  $('nReq').textContent = D.sap.length.toLocaleString('es-MX');
+  $('nArt').textContent = miles(D.art.length);
+  $('nReq').textContent = miles(D.sap.length);
   const prox = D.fol.length ? Math.max(...D.fol.map(f=>+f.folio))+1 : 1;
   $('sigF').textContent = prox;
+}
+
+/* Las listas de Centro de beneficio y de Quién pidió se arman solas
+   con lo que ya se ha capturado. Son <datalist>: sugieren, pero no
+   obligan — si es nuevo, se escribe y queda. */
+function listasQueCrecen(){
+  const pon=(id,vals)=>{
+    const dl=$(id); dl.innerHTML='';
+    vals.forEach(v=>{ const o=document.createElement('option'); o.value=v; dl.appendChild(o); });
+  };
+  const limpia = xs => [...new Set(xs.map(x=>(x||'').trim()).filter(x=>x.length>1))]
+    .sort((a,b)=>a.localeCompare(b,'es'));
+  pon('lCB', limpia(D.fol.map(f=>f.centro_benef)));
+  pon('lSO', limpia(D.fol.map(f=>f.solicita)));
 }
 
 /* ══════════ NAVEGACIÓN ══════════ */
@@ -660,12 +722,30 @@ $('bSave').onclick = async ()=>{
       capturado_por:f.capturado_por||YO, n_partidas:u.length, n_sin_codigo:alta,
       n_requisiciones:0, requisiciones:null, dias:0, estado:'Sin requisición', historico:false,
       solicita:f.solicita, presupuesto:f.presupuesto});
+    listasQueCrecen();
     pintaFol();
   }catch(err){
     av.innerHTML='<span style="color:var(--bad)">No se guardó: '+esc(err.message||err)+'</span>';
   }
   bt.disabled=false;
 };
+
+/* Las tablas largas no se cortan: muestran un bloque y van trayendo
+   mas conforme bajas, hasta que se acaban. */
+const TOPE = {fol:200, seg:200, cat:200};
+const PASO_TOPE = 200;
+function masAlBajar(claveTope, cajaSel, repinta){
+  const caja=document.querySelector(cajaSel);
+  if(!caja || caja.dataset.lig) return;
+  caja.dataset.lig='1';
+  caja.addEventListener('scroll',()=>{
+    if(caja.scrollTop + caja.clientHeight >= caja.scrollHeight - 140){
+      const antes=TOPE[claveTope];
+      TOPE[claveTope]+=PASO_TOPE;
+      if(TOPE[claveTope]!==antes) repinta();
+    }
+  });
+}
 
 /* ══════════ FOLIOS ══════════ */
 function kpi(n,l,d){ return '<div class="kpi"><div class="n">'+n+'</div><div class="l">'+l+'</div>'+
@@ -692,10 +772,10 @@ function pintaFol(){
     kpi(num(D.fol.filter(f=>f.estado==='Parcial').length),'Parciales','falta amarrar partidas')+
     kpi(num(D.fol.reduce((a,f)=>a+(+f.n_sin_codigo||0),0)),'Partidas sin código','pendientes de alta');
 
-  const ver=r.slice(0,300);
+  const ver=r.slice(0,TOPE.fol);
   $('tFol').innerHTML = ver.length ? ver.map(f=>{
     const cl = f.estado==='Completa'?'p-ok' : f.estado==='Parcial'?'p-wa':'p-ne';
-    return '<tr><td><b>'+f.folio+'</b></td><td>'+fx(f.fecha)+'</td>'+
+    return '<tr class="clic" data-folio="'+f.folio+'"><td><b>'+f.folio+'</b></td><td>'+fx(f.fecha)+'</td>'+
       '<td style="color:var(--tx3)">'+(f.dias>=0?f.dias:'')+'</td>'+
       '<td>'+esc(f.centro_costo)+'</td>'+
       '<td style="color:var(--tx2);font-size:12px">'+esc((f.capturado_por||'').split('@')[0])+'</td>'+
@@ -703,11 +783,120 @@ function pintaFol(){
       '<td class="mono">'+esc(f.requisiciones||'—')+'</td>'+
       '<td><span class="pill '+cl+'">'+esc(f.estado)+'</span></td></tr>';
   }).join('') : '<tr><td colspan="8"><div class="empty"><b>Nada con ese filtro</b>Prueba quitando alguno</div></td></tr>';
-  $('folN').textContent = r.length>300 ? 'Hay '+num(r.length)+' con este filtro; se muestran los 300 más nuevos.'
-                                       : num(r.length)+' folio(s)';
+  $('folN').textContent = (ver.length<r.length
+      ? 'Viendo '+num(ver.length)+' de '+num(r.length)+' · baja para traer más. '
+      : num(r.length)+' folio(s). ') + 'Haz clic en un folio para ver sus partidas y su seguimiento.';
+  masAlBajar('fol','#folios .wrap', pintaFol);
+  $('tFol').querySelectorAll('tr.clic').forEach(tr=>tr.onclick=()=>abreFolio(+tr.dataset.folio));
 }
-['flCC','flES','flW','flA'].forEach(x=>$(x).onchange=pintaFol);
-$('flQ').oninput=pintaFol;
+['flCC','flES','flW','flA'].forEach(x=>$(x).onchange=()=>{TOPE.fol=200; pintaFol();});
+$('flQ').oninput=()=>{TOPE.fol=200; pintaFol();};
+
+/* ══════════ DETALLE DE UN FOLIO ══════════ */
+function cierraCajon(){ $('cajon').classList.remove('on'); $('velo').classList.remove('on'); }
+$('cjX').onclick = cierraCajon;
+$('velo').onclick = cierraCajon;
+document.addEventListener('keydown', e=>{ if(e.key==='Escape') cierraCajon(); });
+
+async function abreFolio(folio){
+  const f = D.fol.find(x=>+x.folio===folio);
+  $('cjT').textContent = 'Folio ' + folio;
+  $('cjS').textContent = f ? (fx(f.fecha)+' · '+(f.centro_costo||'')+' · lo capturó '+
+      (f.capturado_por||'').split('@')[0]) : '';
+  $('cjC').innerHTML = '<div style="display:flex;gap:11px;align-items:center;color:var(--tx3);'+
+    'font-size:13px;padding:30px 0;justify-content:center"><div class="sp"></div>Trayendo el detalle…</div>';
+  $('cajon').classList.add('on'); $('velo').classList.add('on');
+
+  try{
+    const [par, seg] = await Promise.all([
+      sb.from('req_partidas').select('n,codigo_sap,estado_sap,descripcion,cantidad,um,no_parte')
+        .eq('folio',folio).order('n'),
+      sb.from('req_v_seguimiento').select('*').eq('folio',folio)
+    ]);
+    if(par.error) throw par.error;
+    const P = par.data||[], S = (seg.error? [] : (seg.data||[]));
+
+    /* las partidas que SAP tiene de esas requisiciones */
+    let SP = [];
+    if(S.length){
+      const nums = [...new Set(S.map(x=>x.num_req))];
+      const q = await sb.from('req_sap_partidas')
+        .select('num_req,linea,codigo_sap,descripcion,cantidad,pendiente,um,total,estado,num_oc')
+        .in('num_req',nums).order('num_req').order('linea');
+      if(!q.error) SP = q.data||[];
+    }
+
+    let h = '';
+    if(f){
+      h += '<h3>Datos del folio</h3><div class="meta">'+
+        '<div><b>Fecha</b>'+fx(f.fecha)+'</div>'+
+        '<div><b>Centro de costo</b>'+esc(f.centro_costo||'—')+'</div>'+
+        '<div><b>Centro de beneficio</b>'+esc(f.centro_benef||'—')+'</div>'+
+        '<div><b>Presupuesto</b>'+esc(f.presupuesto||'—')+'</div>'+
+        '<div><b>Quién lo pidió</b>'+esc(f.solicita||'—')+'</div>'+
+        '<div><b>Capturó</b>'+esc(f.capturado_por||'—')+'</div></div>';
+      if(f.comentarios) h += '<div class="note" style="margin:13px 0 0">'+esc(f.comentarios)+'</div>';
+      if(f.nota) h += '<div class="note" style="margin:9px 0 0;border-left-color:var(--warn);'+
+                      'background:var(--warnbg)"><b>Nota:</b> '+esc(f.nota)+'</div>';
+    }
+
+    h += '<h3>Partidas del folio · '+P.length+'</h3>';
+    h += P.length ? '<div style="border:1px solid var(--line);border-radius:8px;overflow:hidden">'+
+      '<table><thead><tr><th style="width:32px">#</th><th style="width:96px">Código SAP</th>'+
+      '<th>Descripción</th><th style="width:70px">Cant</th><th style="width:78px">UM</th>'+
+      '<th style="width:92px">Estado</th></tr></thead><tbody>'+
+      P.map(x=>'<tr><td class="nn">'+x.n+'</td>'+
+        '<td class="mono" style="color:'+(x.codigo_sap?'var(--acc)':'var(--tx3)')+'">'+
+          (x.codigo_sap||'—')+'</td>'+
+        '<td>'+esc(x.descripcion)+(x.no_parte?'<div style="color:var(--tx3);font-size:11px">No. parte: '+
+          esc(x.no_parte)+'</div>':'')+'</td>'+
+        '<td style="text-align:right">'+cant(x.cantidad)+'</td><td>'+esc(x.um||'')+'</td>'+
+        '<td><span class="pill '+(x.codigo_sap?'p-ok':'p-wa')+'">'+
+          esc(x.codigo_sap?'CON CÓDIGO':(x.estado_sap||'ALTA'))+'</span></td></tr>').join('')+
+      '</tbody></table></div>'
+      : '<div class="empty"><b>Sin partidas</b></div>';
+
+    h += '<h3>Seguimiento en SAP</h3>';
+    if(!S.length){
+      h += '<div class="note" style="margin:0">Este folio <b>no tiene requisición amarrada</b>. '+
+           'O no se ha abierto en SAP, o se abrió y todavía no se amarra aquí.</div>';
+    } else {
+      h += S.map(x=>{
+        const est = x.estado_sap==='CANCELADA' ? ['CANCELADA','p-ba']
+                  : x.estado_sap==='abierta'   ? ['abierta','p-wa'] : ['cerrada','p-ok'];
+        const mias = SP.filter(y=>y.num_req===x.num_req);
+        return '<div style="border:1px solid var(--line);border-radius:9px;padding:14px 16px;margin-bottom:13px">'+
+          '<div style="display:flex;gap:11px;align-items:center;flex-wrap:wrap;margin-bottom:10px">'+
+            '<b class="mono" style="font-size:15px">'+esc(x.serie||'')+' - '+x.num_req+'</b>'+
+            '<span class="pill '+est[1]+'">'+est[0]+'</span>'+
+            (x.partidas_faltantes>0?'<span class="pill p-wa">'+x.partidas_faltantes+' sin surtir</span>':'')+
+          '</div>'+
+          '<div class="meta" style="margin-bottom:'+(mias.length?'12px':'0')+'">'+
+            '<div><b>Fecha</b>'+fx(x.fecha_req)+'</div>'+
+            '<div><b>Días</b>'+(x.dias_desde_la_req!=null?x.dias_desde_la_req:'—')+'</div>'+
+            '<div><b>Solicitante</b>'+esc(x.solicitante||'—')+'</div>'+
+            '<div><b>Importe</b>'+(mny(x.monto)||'—')+'</div>'+
+            '<div><b>Partidas</b>'+(x.lineas_conv||0)+' de '+(x.lineas_total||0)+' surtidas</div></div>'+
+          (mias.length? '<div style="border:1px solid var(--line2);border-radius:7px;overflow:hidden">'+
+            '<table><thead><tr><th style="width:30px">#</th><th style="width:92px">Código</th>'+
+            '<th>Descripción en SAP</th><th style="width:62px">Cant</th>'+
+            '<th style="width:62px">Falta</th><th style="width:72px">OC</th></tr></thead><tbody>'+
+            mias.map(y=>'<tr><td class="nn">'+y.linea+'</td>'+
+              '<td class="mono" style="color:var(--acc)">'+(y.codigo_sap||'—')+'</td>'+
+              '<td>'+esc(y.descripcion||'')+'</td>'+
+              '<td style="text-align:right">'+cant(y.cantidad)+'</td>'+
+              '<td style="text-align:right;color:'+(+y.pendiente>0?'var(--warn)':'var(--tx3)')+'">'+
+                (+y.pendiente>0?cant(y.pendiente):'—')+'</td>'+
+              '<td class="mono">'+(y.num_oc||'—')+'</td></tr>').join('')+
+            '</tbody></table></div>' : '')+
+        '</div>';
+      }).join('');
+    }
+    $('cjC').innerHTML = h;
+  }catch(err){
+    $('cjC').innerHTML = '<div class="err">No se pudo traer el detalle: '+esc(err.message||err)+'</div>';
+  }
+}
 
 /* ══════════ SEGUIMIENTO ══════════ */
 function pintaSeg(){
@@ -733,7 +922,7 @@ function pintaSeg(){
     if(q && nrm([x.num_req,x.solicitante,x.serie].join(' ')).indexOf(q)<0) return false;
     return true;
   });
-  const ver=r.slice(0,300);
+  const ver=r.slice(0,TOPE.seg);
   $('tReq').innerHTML = ver.length ? ver.map(x=>{
     const est = x.cancelada ? ['CANCELADA','p-ba'] : x.estado==='O' ? ['abierta','p-wa'] : ['cerrada','p-ok'];
     const fo = conFolio.get(x.num_req);
@@ -745,8 +934,10 @@ function pintaSeg(){
       '<td>'+(fo?'<span class="pill p-ac">'+fo.join(', ')+'</span>':'<span style="color:var(--tx3)">—</span>')+'</td>'+
       '<td><span class="pill '+est[1]+'">'+est[0]+'</span></td></tr>';
   }).join('') : '<tr><td colspan="9"><div class="empty"><b>Nada con ese filtro</b>Prueba quitando alguno</div></td></tr>';
-  $('segN').textContent = r.length>300 ? 'Hay '+num(r.length)+' con este filtro; se muestran las 300 más nuevas.'
-                                       : num(r.length)+' requisición(es)';
+  $('segN').textContent = ver.length<r.length
+      ? 'Viendo '+num(ver.length)+' de '+num(r.length)+' · baja para traer más.'
+      : num(r.length)+' requisición(es)';
+  masAlBajar('seg','#seg .wrap', pintaSeg);
 
   /* lo que falta atender */
   const canceladasAmarradas = D.sap.filter(x=>x.cancelada && conFolio.has(x.num_req));
@@ -762,28 +953,32 @@ function pintaSeg(){
     bloque('Con partidas sin surtir', faltanPartidas.length,'la requisición no se convirtió completa','warn')+
     bloque('Folios sin requisición', sinReq.length,'nunca se abrieron en SAP','tx2')+'</div>';
 }
-['sgS','sgE','sgA'].forEach(x=>$(x).onchange=pintaSeg);
-$('sgQ').oninput=pintaSeg;
+['sgS','sgE','sgA'].forEach(x=>$(x).onchange=()=>{TOPE.seg=200; pintaSeg();});
+$('sgQ').oninput=()=>{TOPE.seg=200; pintaSeg();};
 
 /* ══════════ CATÁLOGO ══════════ */
 function pintaCat(){
   const q=$('cQ').value.trim(), o=$('cO').value;
-  let r = q.length>=2 ? buscaArt(q,400) : D.art;
+  let r = q.length>=2 ? buscaArt(q,4000) : D.art;
   if(o!=='Todos') r=r.filter(a=>a[3]===o);
   $('kCat').innerHTML =
     kpi(num(D.art.length),'Artículos en el catálogo','')+
     kpi(num(D.art.filter(a=>a[3]==='CATALOGO').length),'Del catálogo de SAP','')+
     kpi(num(D.art.filter(a=>a[3]==='CORREO').length),'Vistos en requisiciones','entraron por los correos')+
     kpi(num(D.art.filter(a=>!a[2]).length),'Sin unidad de medida','');
-  const ver=r.slice(0,300);
+  const ver=r.slice(0,TOPE.cat);
   $('tCat').innerHTML = ver.length ? ver.map(a=>
     '<tr><td class="mono" style="color:var(--acc);font-weight:600">'+a[0]+'</td>'+
     '<td>'+esc(a[1])+'</td><td style="color:var(--tx2)">'+esc(a[2])+'</td>'+
     '<td><span class="pill '+(a[3]==='CORREO'?'p-ac':'p-ne')+'">'+esc(a[3])+'</span></td></tr>').join('')
     : '<tr><td colspan="4"><div class="empty"><b>No hay nada así</b>Prueba con otra palabra</div></td></tr>';
-  $('cN').textContent = r.length>300 ? num(r.length)+' coinciden · se ven 300' : num(r.length)+' artículos';
+  $('cN').textContent = ver.length<r.length
+      ? 'viendo '+num(ver.length)+' de '+num(r.length)+' · baja para traer más'
+      : num(r.length)+' artículos';
+  masAlBajar('cat','#cat .wrap', pintaCat);
 }
-$('cQ').oninput=pintaCat; $('cO').onchange=pintaCat;
+$('cQ').oninput=()=>{TOPE.cat=200; pintaCat();};
+$('cO').onchange=()=>{TOPE.cat=200; pintaCat();};
 </script>
 </body>
 </html>
