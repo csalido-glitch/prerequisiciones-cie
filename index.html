@@ -375,6 +375,8 @@ html[data-tema="oscuro"] .vermas{text-align:center;padding:14px;color:var(--tx2)
       </table>
     </div>
     <div class="hint" style="margin:10px 0 0" id="segN"></div>
+    <div style="margin:10px 0 0;padding-top:10px;border-top:1px solid var(--line);
+         font-size:12.5px" id="pieSAP"></div>
   </div>
   <div class="card">
     <h2>Lo que falta atender</h2>
@@ -536,6 +538,10 @@ async function carga(){
     'cancelada,lineas_conv,lineas_total',{c:'num_req',asc:false});
   tx('Trayendo los amarres…');
   const amar = await todo('req_amarres','folio,num_req,serie');
+  try{ const c = await sb.from('req_sap_corridas')
+        .select('cuando,quien,nuevas,cerradas,avance,partidas')
+        .order('cuando',{ascending:false}).limit(1);
+       CORRIDA = (c.data && c.data[0]) || null; }catch(e){ CORRIDA=null; }
   tx('Trayendo los centros de costo…');
   const cc = await todo('req_centros_costo','nombre',{c:'nombre'});
   let sol=[];
@@ -935,6 +941,38 @@ const SAP_PORTAL = 'http://192.168.1.75:5173';
 const SAP_API    = 'http://192.168.1.75:3000/api/seguimiento-compras';
 const SAP_EMPRESA= 'Cmining';
 const SAP_DESDE  = '2025-01-01';   /* de aqui para aca; mas atras no hay abiertas */
+let CORRIDA = null;                /* la ultima vez que alguien actualizo desde SAP */
+
+/* "31/dic/26 1:09 pm", en la hora de quien lo lee */
+function fechaHora(iso){
+  const d = new Date(iso);
+  if(isNaN(d)) return '';
+  const M=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+  let h=d.getHours(); const ap = h<12 ? 'am':'pm'; h = h%12 || 12;
+  return `${String(d.getDate()).padStart(2,'0')}/${M[d.getMonth()]}/`+
+         `${String(d.getFullYear()).slice(2)} `+
+         `${h}:${String(d.getMinutes()).padStart(2,'0')} ${ap}`;
+}
+function haceCuanto(iso){
+  const min = Math.floor((Date.now()-new Date(iso).getTime())/60000);
+  if(min < 2)   return 'hace un momento';
+  if(min < 60)  return 'hace '+min+' minutos';
+  const h = Math.floor(min/60);
+  if(h < 24)    return 'hace '+h+(h===1?' hora':' horas');
+  const d = Math.floor(h/24);
+  return 'hace '+d+(d===1?' día':' días');
+}
+/* el pie que le dice al que entra si los datos ya envejecieron */
+function pieCorrida(){
+  if(!CORRIDA) return '<span style="color:var(--tx3)">Nunca se ha actualizado desde SAP '+
+    'en este Flash. Usa <b>Actualizar desde SAP</b> arriba.</span>';
+  const dias = (Date.now()-new Date(CORRIDA.cuando).getTime())/86400000;
+  const col  = dias>=3 ? 'var(--bad)' : dias>=1 ? 'var(--warn)' : 'var(--ok)';
+  const quien= String(CORRIDA.quien||'').split('@')[0];
+  return '<b style="color:'+col+'">Actualizado desde SAP el '+fechaHora(CORRIDA.cuando)+'</b>'+
+    ' · '+haceCuanto(CORRIDA.cuando)+' · lo hizo <b>'+esc(quien)+'</b>'+
+    (dias>=1 ? ' <span style="color:var(--warn)">— puede que ya haya movimiento nuevo</span>' : '');
+}
 
 function sapDi(html){ const c=$('sapCuerpo'); if(c) c.innerHTML=html; }
 function sapAbre(){ $('capaSAP').style.display='flex'; }
@@ -1031,6 +1069,7 @@ async function sapRecibeCabeceras(cab, desde){
                       && (!desde || (x.fecha||'') >= desde)).map(x=>+x.num_req);
   SAP_CAB.fuera = D.sap.filter(x=>x.estado==='O' && !x.cancelada && !P.has(+x.num_req)
                       && desde && (x.fecha||'') < desde).length;
+  SAP_CAB.desde = desde || null;
   SAP_CAB.avanzaron= [...P.values()].filter(x=>B.has(+x.DocNum) &&
       (+B.get(+x.DocNum).lineas_conv||0)!==(+x.lineasConvertidas||0));
   const pedir = SAP_CAB.nuevas.map(n=>P.get(n).DocEntry)
@@ -1074,6 +1113,12 @@ async function sapGuarda(lineas){
     const {error:e3} = await sb.from('req_sap_requisiciones').update({estado:'C'}).in('num_req',cerradas);
     if(e3) throw e3;
   }
+  /* queda firmado quién y cuándo, para que el de al lado sepa si ya está al día */
+  try{ await sb.from('req_sap_corridas').insert({
+    quien: YO, nuevas: nuevas.length, cerradas: cerradas.length,
+    avance: avanzaron.length, partidas: nP, desde: SAP_CAB.desde || null }); }catch(e){}
+  CORRIDA = {cuando:new Date().toISOString(), quien:YO};
+  pintaSeg();
   const t = nuevas.length+' nueva(s), '+cerradas.length+' cerrada(s), '+avanzaron.length+' con avance';
   sapDi('<div class="note" style="margin:0"><b>Listo.</b><br>'+
     '<b>'+nuevas.length+'</b> requisición(es) nueva(s)'+(nuevas.length?': '+nuevas.join(', '):'')+'<br>'+
@@ -1103,9 +1148,13 @@ function sapPanelInicio(){
      'font-weight:600;text-decoration:none;cursor:grab;font-size:13.5px">⬇ Actualizar SAP</a>'+
      '<br><br><span class="hint">Arrástralo, no le des clic aquí: aquí no sirve.</span></li></ol>'+
    '<h3 style="margin:22px 0 8px">Cada vez que quieras actualizar</h3>'+
+   '<div class="note" style="margin:0 0 12px"><b>Necesitas estar en la red MRT PB CIE.</b> '+
+   'Desde fuera el portal no abre, y sin portal no hay de dónde leer.</div>'+
    '<ol style="margin:0;padding-left:20px;line-height:1.85;font-size:13.5px">'+
    '<li>Conéctate a la red <b>MRT PB CIE</b>.</li>'+
-   '<li>Abre <code>'+SAP_PORTAL+'</code> e inicia sesión. Si no abre, no estás en la red.</li>'+
+   '<li><button class="btn" id="bPortal" style="font-size:13px;padding:7px 15px">Abrir el portal de SAP</button>'+
+     '<br><span class="hint">Se abre en otra pestaña. Si se queda en blanco o marca error, '+
+     'no estás en la red. Inicia sesión ahí.</span></li>'+
    '<li>Dale clic al marcador <b>Actualizar SAP</b> de tu barra.</li>'+
    '<li>Se abre esta página sola y te dice qué entró. Eso es todo.</li></ol>'+
    '<div class="hint" style="margin-top:12px">Trae las requisiciones abiertas de '+
@@ -1115,8 +1164,13 @@ function sapPanelInicio(){
    'nunca escribe ahí. En la base únicamente agrega requisiciones nuevas, marca como cerradas '+
    'las que ya no aparecen abiertas, y actualiza el avance de surtido. No toca tus folios, '+
    'ni tus partidas, ni el catálogo.</div>');
+  enganchaPortal();
 }
 $('bSAP').onclick = ()=>{ sapAbre(); sapPanelInicio(); };
+function enganchaPortal(){
+  const b=$('bPortal'); if(!b) return;
+  b.onclick=()=>{ window.open(SAP_PORTAL,'_blank','noopener'); };
+}
 $('xSAP').onclick = sapCierra;
 $('capaSAP').onclick = e=>{ if(e.target===$('capaSAP')) sapCierra(); };
 
@@ -1743,6 +1797,7 @@ function pintaSeg(){
      : porArticulo && nArt ? '<b style="color:var(--acc)">'+num(nArt)+
          ' de ella'+(nArt===1?'':'s')+' trae'+(nArt===1?'':'n')+' ese artículo.</b> ' : '') +
     'Haz clic en una para ver sus partidas.';
+  const pie=$('pieSAP'); if(pie) pie.innerHTML=pieCorrida();
   masAlBajar('seg','#seg .wrap', pintaSeg);
   $('tReq').querySelectorAll('tr.clic').forEach(tr=>tr.onclick=()=>abreReq(+tr.dataset.req));
 
