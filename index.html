@@ -1475,6 +1475,7 @@ function pintaSeg(){
     }
     return true;
   });
+  const nArt = porArticulo ? r.filter(x=>BUS.reqs.has(x.num_req)).length : 0;
   const ver=r.slice(0,TOPE.seg);
   $('tReq').innerHTML = ver.length ? ver.map(x=>{
     const est = x.cancelada ? ['CANCELADA','p-ba'] : x.estado==='O' ? ['abierta','p-wa'] : ['cerrada','p-ok'];
@@ -1496,8 +1497,8 @@ function pintaSeg(){
       : num(r.length)+' requisición(es). ') +
     (BUS.cargando ? '<b style="color:var(--acc)">Buscando el artículo…</b> '
      : BUS.err ? '<b style="color:var(--bad)">'+BUS.err+'</b> '
-     : porArticulo && BUS.reqs.size ? '<b style="color:var(--acc)">'+num(BUS.reqs.size)+
-         ' trae'+(BUS.reqs.size===1?'':'n')+' ese artículo.</b> ' : '') +
+     : porArticulo && nArt ? '<b style="color:var(--acc)">'+num(nArt)+
+         ' de ella'+(nArt===1?'':'s')+' trae'+(nArt===1?'':'n')+' ese artículo.</b> ' : '') +
     'Haz clic en una para ver sus partidas.';
   masAlBajar('seg','#seg .wrap', pintaSeg);
   $('tReq').querySelectorAll('tr.clic').forEach(tr=>tr.onclick=()=>abreReq(+tr.dataset.req));
