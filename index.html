@@ -538,7 +538,7 @@ async function carga(){
     {c:'folio',asc:false});
   tx('Trayendo las requisiciones de SAP…');
   const sap = await todo('req_sap_requisiciones','num_req,serie,fecha,solicitante,monto,estado,'+
-    'cancelada,lineas_conv,lineas_total',{c:'num_req',asc:false});
+    'cancelada,lineas_conv,lineas_total,comentarios',{c:'num_req',asc:false});
   tx('Trayendo los amarres…');
   const amar = await todo('req_amarres','folio,num_req,serie');
   try{ const c = await sb.from('req_sap_corridas')
@@ -1011,7 +1011,8 @@ function sapMarcador(){
   di('Leyendo SAP ('+desdeTope.slice(0,7)+' a '+iso(fin).slice(0,7)+')...');
   const r=await fetch('${SAP_API}/requisiciones-pendientes?desde='+desdeTope+'&hasta='+iso(fin),{headers:H});
   if(!r.ok){ const t2=await r.text(); throw new Error('el portal contesto '+r.status+' '+t2.slice(0,90)); }
-  cab=(await r.json()).filter(x=>x.empresa==='${SAP_EMPRESA}');
+  cab=(await r.json()).filter(x=>x.empresa==='${SAP_EMPRESA}')
+      .map(x=>({...x, comentarios:(x.comentarios||'').slice(0,900)}));
  }catch(e){ di('No pude leer SAP: '+e.message); setTimeout(()=>av.remove(),9000); return; }
  di(cab.length+' requisiciones abiertas. Abriendo el Flash...');
  const w=window.open('${destino}#sap','_blank');
@@ -1039,6 +1040,26 @@ function sapMarcador(){
  setTimeout(()=>{ if(!cerrado){ di('El Flash no contesto. Revisa que hayas entrado con tu correo.'); fin(); } },120000);
 })()`;
   return 'javascript:' + encodeURIComponent(cuerpo);
+}
+
+/* El folio que almacén escriba en los comentarios de SAP, al principio,
+   al final o en medio. Se aceptan las formas que suele escribir la gente
+   (Folio 385, F-385, folio: 385, prerreq 385). Para que cuente, el numero
+   tiene que ser un folio que de verdad exista y que sea ANTERIOR o del
+   mismo dia que la requisicion: asi un numero suelto no amarra nada. */
+function foliosEnComentario(txt, fechaReq){
+  const out=new Set();
+  if(!txt) return out;
+  const re=/(?:folios?|prerr?equisici[oó]n(?:es)?|prerr?eq|preq|\bf)\s*(?:n[oº°.]*|num(?:ero)?|#|:|-|\.)*\s*(\d{1,4})/gi;
+  let m;
+  while((m = re.exec(String(txt))) !== null){
+    const n = +m[1];
+    const f = D.fol.find(x => +x.folio === n);
+    if(!f) continue;                                  /* ese folio no existe */
+    if(fechaReq && f.fecha && f.fecha > fechaReq) continue;  /* nacio despues */
+    out.add(n);
+  }
+  return out;
 }
 
 /* Lo que se recibe del marcador */
@@ -1094,7 +1115,8 @@ async function sapGuarda(lineas){
   const filas = n => { const x=P.get(n); return {
     num_req:+x.DocNum, serie:x.SeriesName||null, fecha:(x.DocDate||'').slice(0,10),
     solicitante:x.solicitante||null, monto:+x.docTotal||0, estado:'O',
-    cancelada:x.CANCELED==='Y', lineas_conv:+x.lineasConvertidas||0, lineas_total:+x.lineasTotal||0 }; };
+    cancelada:x.CANCELED==='Y', lineas_conv:+x.lineasConvertidas||0, lineas_total:+x.lineasTotal||0,
+    comentarios: x.comentarios || null }; };
   const cambios = nuevas.map(filas).concat(avanzaron.map(x=>filas(+x.DocNum)));
   let nP=0;
   if(cambios.length){
@@ -1120,6 +1142,26 @@ async function sapGuarda(lineas){
     const {error:e3} = await sb.from('req_sap_requisiciones').update({estado:'C'}).in('num_req',cerradas);
     if(e3) throw e3;
   }
+
+  /* amarres que vienen escritos en los comentarios */
+  const yaAmarrado = new Set(D.amar.map(a=>a.folio+'|'+a.num_req));
+  const nuevosAm=[];
+  for(const x of P.values()){
+    const f = foliosEnComentario(x.comentarios, (x.DocDate||'').slice(0,10));
+    f.forEach(folio=>{
+      const llave = folio+'|'+(+x.DocNum);
+      if(yaAmarrado.has(llave)) return;
+      yaAmarrado.add(llave);
+      nuevosAm.push({folio, num_req:+x.DocNum, serie:x.SeriesName||null,
+                     origen:'COMENTARIO', detectado:new Date().toISOString()});
+    });
+  }
+  let nAm=0;
+  if(nuevosAm.length){
+    const {error:e4} = await sb.from('req_amarres').upsert(nuevosAm,{onConflict:'folio,num_req'});
+    if(!e4){ nAm = nuevosAm.length; D.amar.push(...nuevosAm); }
+  }
+  SAP_CAB.amarres = nAm;
   /* queda firmado quién y cuándo, para que el de al lado sepa si ya está al día */
   try{ await sb.from('req_sap_corridas').insert({
     quien: YO, nuevas: nuevas.length, cerradas: cerradas.length,
@@ -1131,7 +1173,10 @@ async function sapGuarda(lineas){
     '<b>'+nuevas.length+'</b> requisición(es) nueva(s)'+(nuevas.length?': '+nuevas.join(', '):'')+'<br>'+
     '<b>'+cerradas.length+'</b> que ya no están abiertas'+(cerradas.length?': '+cerradas.join(', '):'')+'<br>'+
     '<b>'+avanzaron.length+'</b> con avance de surtido<br>'+
-    '<b>'+nP+'</b> partidas guardadas</div>'+
+    '<b>'+nP+'</b> partidas guardadas'+
+    (SAP_CAB.amarres ? '<br><b style="color:var(--ok)">'+SAP_CAB.amarres+
+      ' amarre(s) nuevo(s)</b>, porque traían el folio escrito en los comentarios de SAP' : '')+
+    '</div>'+
     '<div class="hint" style="margin-top:10px">El portal solo lista las abiertas, así que de las que '+
     'salieron no dice si se cerraron o se cancelaron: quedan como cerradas.'+
     (SAP_CAB.fuera ? '<br>'+SAP_CAB.fuera+' abierta(s) quedaron fuera del tramo que SAP deja consultar '+
@@ -1614,6 +1659,16 @@ async function abreReq(numReq){
         '<div><b>Importe</b>'+(mny(r.monto)||'—')+'</div>'+
         '<div><b>Partidas surtidas</b>'+(r.lineas_conv||0)+' de '+(r.lineas_total||0)+'</div>'+
       '</div>';
+
+    /* lo que almacén escribió al capturarla en SAP */
+    if((r.comentarios||'').trim()){
+      const com = esc(String(r.comentarios).trim()).replace(/[\r\n]+/g,'<br>');
+      const marcado = com.replace(
+        /((?:folios?|prerr?eq|preq)\s*(?:n[oº°.]*|num(?:ero)?|#|:|-|\.)*\s*\d{1,4})/gi,
+        '<b style="background:var(--okbg);color:var(--ok);padding:1px 5px;border-radius:4px">$1</b>');
+      h += '<h3>Comentarios en SAP</h3>'+
+        '<div class="note" style="margin:0 0 18px;white-space:normal">'+marcado+'</div>';
+    }
 
     /* descargar: siempre hay algo que bajar */
     h += '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:18px">'+
