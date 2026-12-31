@@ -903,6 +903,25 @@ function estadoP(p){
   if(!p.desc.trim()) return ['','p-ne'];
   return p.sap ? ['CON CÓDIGO','p-ok'] : ['ALTA','p-wa'];
 }
+function borrarPartida(i){
+  if(P.length>MIN_FILAS) P.splice(i,1); else P[i]={sap:'',desc:'',cant:'',um:''};
+  cierra(); pintaP(); cuenta();
+}
+/* Repinta SOLO el renglón i (código, estado y la × de borrar) sin tocar
+   el resto de la tabla, para que el badge salga mientras escribes y no
+   se pierda el foco ni lo que llevas tecleado. */
+function pintaEstado(i){
+  const tr=$('tPart').children[i]; if(!tr) return;
+  const [et,ec]=estadoP(P[i]), hay=!!P[i].desc.trim();
+  tr.className = hay ? 'usada' : '';
+  tr.children[1].innerHTML='<span class="sapc '+(P[i].sap?'':'vacio')+'">'+(P[i].sap||'—')+'</span>';
+  tr.children[5].innerHTML= et ? '<span class="pill '+ec+'">'+et+'</span>' : '';
+  const cd=tr.children[6];
+  if(hay && !cd.firstChild){
+    cd.innerHTML='<button class="del" data-del="'+i+'">×</button>';
+    cd.firstChild.onclick=()=>borrarPartida(i);
+  } else if(!hay) cd.innerHTML='';
+}
 function pintaP(foco){
   const t=$('tPart');
   t.innerHTML = P.map((p,i)=>{
@@ -921,7 +940,8 @@ function pintaP(foco){
   t.querySelectorAll('input').forEach(el=>{
     const i=+el.dataset.i, c=el.dataset.c;
     el.oninput=()=>{ P[i][c]=el.value;
-      if(c==='desc'){ P[i].sap=''; activa=i; busca(el,el.value); } cuenta(); };
+      if(c==='desc'){ P[i].sap=''; activa=i; busca(el,el.value); }
+      pintaEstado(i); cuenta(); };
     el.onfocus=()=>{ if(c==='desc'){ activa=i; if(el.value.trim().length>=3) busca(el,el.value); } };
     el.onblur=()=>{ setTimeout(()=>{ if(activa===i && bdrop.style.display==='none') pintaP(); },180); };
     if(c==='desc') el.onkeydown=ev=>{
@@ -938,11 +958,7 @@ function pintaP(foco){
       } else if(ev.key==='Escape'){ cierra(); }
     };
   });
-  t.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{
-    const i=+b.dataset.del;
-    if(P.length>MIN_FILAS) P.splice(i,1); else P[i]={sap:'',desc:'',cant:'',um:''};
-    cierra(); pintaP(); cuenta();
-  });
+  t.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>borrarPartida(+b.dataset.del));
   if(foco!=null){ const el=t.querySelector('input[data-i="'+foco+'"][data-c="desc"]'); if(el) el.focus(); }
   cuenta();
 }
