@@ -800,6 +800,17 @@ function armaValores(f, partidas, nHojas) {
 const P_COMENT = h => `H${h}_COMENT`;
 
 /* ---------- lo que se llama desde el botón ---------- */
+/* Sin seguimiento, el bloque de abajo no debe existir: si se queda dentro
+   del área de impresión, Excel encoge TODA la hoja para que quepa y el
+   formato sale diminuto. Se ocultan esas filas y se recorta el área. */
+function sinBloqueSeguimiento(xml) {
+  return xml.replace(/<row r="(\d+)"((?:(?!\/?>)[\s\S])*?)(\/?)>/g, (m, r, resto, cierre) => {
+    const n = +r;
+    if (n < 39 || n > 70 || /\shidden=/.test(resto)) return m;
+    return '<row r="' + r + '" hidden="1"' + resto + cierre + '>';
+  });
+}
+
 async function exportaExcel(folio, partidas) {
   const usadas = partidas.filter(p => (p.descripcion || '').trim());
   const nHojas = Math.max(1, Math.ceil(usadas.length / XLS_POR_HOJA));
@@ -811,6 +822,7 @@ async function exportaExcel(folio, partidas) {
   if (!r.ok) throw new Error('No se encontró la plantilla del formato (plantilla_' + nHojas + '.xlsx).');
   const piezas = await zipAbre(await r.arrayBuffer());
 
+  const conSeg = !!(folio.seguimiento && folio.seguimiento.length);
   const vals = armaValores(folio, usadas, nHojas);
   const td = new TextDecoder(), te = new TextEncoder();
   const salida = [];
@@ -820,7 +832,12 @@ async function exportaExcel(folio, partidas) {
       let xml = td.decode(crudo);
       xml = xml.replace(/\{\{([A-Z0-9_]+)\}\}/g,
         (todo, clave) => clave in vals ? xmlSeguro(vals[clave]) : '');
+      if (!conSeg) xml = sinBloqueSeguimiento(xml);
+      else xml = xml.replace(/(<pageSetup\b[^>]*?)fitToHeight="1"/, '$1fitToHeight="0"');
       crudo = te.encode(xml);
+    } else if (!conSeg && p.nombre === 'xl/workbook.xml') {
+      crudo = te.encode(td.decode(crudo).replace(
+        /(_xlnm\.Print_Area(?:(?!<\/definedName>)[\s\S])*?\$B\$1:\$M\$)64/g, (m, a) => a + '38'));
     }
     salida.push({ nombre: p.nombre, crudo });
   }
