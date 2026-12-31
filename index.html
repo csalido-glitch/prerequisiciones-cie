@@ -934,6 +934,7 @@ function buscaArt(q, lim){
 const SAP_PORTAL = 'http://192.168.1.75:5173';
 const SAP_API    = 'http://192.168.1.75:3000/api/seguimiento-compras';
 const SAP_EMPRESA= 'Cmining';
+const SAP_DESDE  = '2025-01-01';   /* de aqui para aca; mas atras no hay abiertas */
 
 function sapDi(html){ const c=$('sapCuerpo'); if(c) c.innerHTML=html; }
 function sapAbre(){ $('capaSAP').style.display='flex'; }
@@ -953,19 +954,19 @@ function sapMarcador(){
  const di=t=>av.textContent=t;
  let cab=[], desdeTope;
  try{
-  // el portal solo acepta 3 años por consulta: se piden dos tramos (6 años)
+  // De 2025 para aca: la requisicion abierta mas vieja es de ene-2025, y mas
+  // atras no hay nada de ${SAP_EMPRESA}. Una sola consulta, mucho mas rapido.
+  // El portal no acepta rangos de mas de 3 años, asi que conforme pase el
+  // tiempo el arranque se recorre solo para no pasarse del tope.
   const iso=d=>d.toISOString().slice(0,10);
-  const hoy=new Date(); const vistos=new Set();
-  let fin=new Date(hoy); fin.setMonth(fin.getMonth()+2);
-  for(let t=0;t<2;t++){
-    const ini=new Date(fin); ini.setFullYear(ini.getFullYear()-2); ini.setMonth(ini.getMonth()-10);
-    di('Leyendo SAP ('+iso(ini).slice(0,7)+' a '+iso(fin).slice(0,7)+')...');
-    const r=await fetch('${SAP_API}/requisiciones-pendientes?desde='+iso(ini)+'&hasta='+iso(fin),{headers:H});
-    if(!r.ok){ const t2=await r.text(); throw new Error('el portal contesto '+r.status+' '+t2.slice(0,90)); }
-    (await r.json()).forEach(x=>{ if(x.empresa==='${SAP_EMPRESA}' && !vistos.has(x.DocNum)){ vistos.add(x.DocNum); cab.push(x); } });
-    desdeTope=iso(ini);
-    fin=new Date(ini); fin.setDate(fin.getDate()-1);
-  }
+  const fin=new Date(); fin.setMonth(fin.getMonth()+2);
+  const tope=new Date(fin); tope.setFullYear(tope.getFullYear()-2); tope.setMonth(tope.getMonth()-10);
+  const ini=new Date(Math.max(new Date('${SAP_DESDE}T00:00:00').getTime(), tope.getTime()));
+  desdeTope=iso(ini);
+  di('Leyendo SAP ('+desdeTope.slice(0,7)+' a '+iso(fin).slice(0,7)+')...');
+  const r=await fetch('${SAP_API}/requisiciones-pendientes?desde='+desdeTope+'&hasta='+iso(fin),{headers:H});
+  if(!r.ok){ const t2=await r.text(); throw new Error('el portal contesto '+r.status+' '+t2.slice(0,90)); }
+  cab=(await r.json()).filter(x=>x.empresa==='${SAP_EMPRESA}');
  }catch(e){ di('No pude leer SAP: '+e.message); setTimeout(()=>av.remove(),9000); return; }
  di(cab.length+' requisiciones abiertas. Abriendo el Flash...');
  const w=window.open('${destino}#sap','_blank');
@@ -1107,6 +1108,9 @@ function sapPanelInicio(){
    '<li>Abre <code>'+SAP_PORTAL+'</code> e inicia sesión. Si no abre, no estás en la red.</li>'+
    '<li>Dale clic al marcador <b>Actualizar SAP</b> de tu barra.</li>'+
    '<li>Se abre esta página sola y te dice qué entró. Eso es todo.</li></ol>'+
+   '<div class="hint" style="margin-top:12px">Trae las requisiciones abiertas de '+
+   SAP_DESDE.slice(0,4)+' para acá, que es donde está todo: la abierta más vieja de '+
+   SAP_EMPRESA+' es de enero de 2025.</div>'+
    '<div class="note" style="margin-top:18px"><b>Qué toca y qué no.</b> Solo <i>lee</i> de SAP: '+
    'nunca escribe ahí. En la base únicamente agrega requisiciones nuevas, marca como cerradas '+
    'las que ya no aparecen abiertas, y actualiza el avance de surtido. No toca tus folios, '+
