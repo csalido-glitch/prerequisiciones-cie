@@ -21,7 +21,7 @@ try{ var _t=localStorage.getItem('req_tema');
   --bad:#b91c1c; --badbg:#fee2e2; --acc:#1d4ed8; --accbg:#eff6ff; --acc2:#6366f1;
 }
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 "Inter","Segoe UI",system-ui,sans-serif;letter-spacing:-.1px}
+body{margin:0;padding-bottom:46px;background:var(--bg);color:var(--tx);font:14px/1.5 "Inter","Segoe UI",system-ui,sans-serif;letter-spacing:-.1px}
 header{background:var(--panel);border-bottom:1px solid var(--line);padding:15px 26px;display:flex;align-items:center;gap:18px;flex-wrap:wrap;box-shadow:0 1px 2px rgba(15,23,42,.03)}
 header h1{margin:0;font-size:18px;font-weight:700;letter-spacing:-.3px;color:#0f172a}
 header .sub{color:var(--tx3);font-size:11.5px;font-weight:600;letter-spacing:.5px;text-transform:uppercase;margin-top:1px}
@@ -251,6 +251,11 @@ html[data-tema="oscuro"] .vermas{text-align:center;padding:14px;color:var(--tx2)
   </div>
 </header>
 
+<div id="pieSAP" style="position:fixed;left:0;right:0;bottom:0;z-index:600;
+     background:var(--panel);border-top:1px solid var(--line);
+     padding:9px 20px;font-size:12.5px;text-align:center;
+     box-shadow:0 -2px 10px rgba(0,0,0,.06)"></div>
+
 <div id="capaSAP" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);
      z-index:900;align-items:flex-start;justify-content:center;padding:40px 18px;overflow:auto">
   <div style="background:var(--panel);border-radius:14px;max-width:660px;width:100%;
@@ -375,8 +380,6 @@ html[data-tema="oscuro"] .vermas{text-align:center;padding:14px;color:var(--tx2)
       </table>
     </div>
     <div class="hint" style="margin:10px 0 0" id="segN"></div>
-    <div style="margin:10px 0 0;padding-top:10px;border-top:1px solid var(--line);
-         font-size:12.5px" id="pieSAP"></div>
   </div>
   <div class="card">
     <h2>Lo que falta atender</h2>
@@ -557,6 +560,7 @@ async function carga(){
     return {cod:a[0], nom:n, k:' '+n+' '+n.replace(/[^a-z0-9]+/g,' ')+' '}; });
 
   armaListas(); pintaP(); pintaFol(); pintaSeg(); pintaCat();
+  pintaCorrida();
   sapAvisaListo();   /* si llegamos desde el marcador, avisarle que ya estamos */
 }
 
@@ -961,6 +965,9 @@ function haceCuanto(iso){
   if(h < 24)    return 'hace '+h+(h===1?' hora':' horas');
   const d = Math.floor(h/24);
   return 'hace '+d+(d===1?' día':' días');
+}
+function pintaCorrida(){
+  const e=$('pieSAP'); if(e) e.innerHTML=pieCorrida();
 }
 /* el pie que le dice al que entra si los datos ya envejecieron */
 function pieCorrida(){
@@ -1797,7 +1804,7 @@ function pintaSeg(){
      : porArticulo && nArt ? '<b style="color:var(--acc)">'+num(nArt)+
          ' de ella'+(nArt===1?'':'s')+' trae'+(nArt===1?'':'n')+' ese artículo.</b> ' : '') +
     'Haz clic en una para ver sus partidas.';
-  const pie=$('pieSAP'); if(pie) pie.innerHTML=pieCorrida();
+  pintaCorrida();
   masAlBajar('seg','#seg .wrap', pintaSeg);
   $('tReq').querySelectorAll('tr.clic').forEach(tr=>tr.onclick=()=>abreReq(+tr.dataset.req));
 
