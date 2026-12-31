@@ -951,12 +951,22 @@ function sapMarcador(){
  av.style.cssText='position:fixed;right:16px;bottom:16px;z-index:999999;background:#111;color:#fff;padding:12px 18px;border-radius:10px;font:13px system-ui;box-shadow:0 8px 24px rgba(0,0,0,.35)';
  av.textContent='Leyendo requisiciones de SAP...'; document.body.appendChild(av);
  const di=t=>av.textContent=t;
- let cab;
+ let cab=[], desdeTope;
  try{
-  const r=await fetch('${SAP_API}/requisiciones-pendientes?desde=2020-01-01&hasta=2099-12-31',{headers:H});
-  if(!r.ok) throw new Error('el portal contesto '+r.status);
-  cab=(await r.json()).filter(x=>x.empresa==='${SAP_EMPRESA}');
- }catch(e){ di('No pude leer SAP: '+e.message); setTimeout(()=>av.remove(),6000); return; }
+  // el portal solo acepta 3 años por consulta: se piden dos tramos (6 años)
+  const iso=d=>d.toISOString().slice(0,10);
+  const hoy=new Date(); const vistos=new Set();
+  let fin=new Date(hoy); fin.setMonth(fin.getMonth()+2);
+  for(let t=0;t<2;t++){
+    const ini=new Date(fin); ini.setFullYear(ini.getFullYear()-2); ini.setMonth(ini.getMonth()-10);
+    di('Leyendo SAP ('+iso(ini).slice(0,7)+' a '+iso(fin).slice(0,7)+')...');
+    const r=await fetch('${SAP_API}/requisiciones-pendientes?desde='+iso(ini)+'&hasta='+iso(fin),{headers:H});
+    if(!r.ok){ const t2=await r.text(); throw new Error('el portal contesto '+r.status+' '+t2.slice(0,90)); }
+    (await r.json()).forEach(x=>{ if(x.empresa==='${SAP_EMPRESA}' && !vistos.has(x.DocNum)){ vistos.add(x.DocNum); cab.push(x); } });
+    desdeTope=iso(ini);
+    fin=new Date(ini); fin.setDate(fin.getDate()-1);
+  }
+ }catch(e){ di('No pude leer SAP: '+e.message); setTimeout(()=>av.remove(),9000); return; }
  di(cab.length+' requisiciones abiertas. Abriendo el Flash...');
  const w=window.open('${destino}#sap','_blank');
  if(!w){ di('Chrome bloqueo la ventana. Permite ventanas emergentes para este sitio y vuelve a intentar.'); setTimeout(()=>av.remove(),9000); return; }
@@ -965,7 +975,7 @@ function sapMarcador(){
  window.addEventListener('message',async ev=>{
   if(cerrado||!ev.data||!ev.data.reqcie) return;
   const m=ev.data;
-  if(m.t==='listo'){ di('Mandando '+cab.length+' requisiciones...'); w.postMessage({reqcie:1,t:'cab',datos:cab},'*'); }
+  if(m.t==='listo'){ di('Mandando '+cab.length+' requisiciones...'); w.postMessage({reqcie:1,t:'cab',datos:cab,desde:desdeTope},'*'); }
   else if(m.t==='pideLineas'){
     di('Bajando partidas de '+m.entries.length+' requisiciones...');
     const out={};
@@ -992,7 +1002,7 @@ window.addEventListener('message', async ev=>{
   if(!String(ev.origin).startsWith(SAP_PORTAL)) return;      /* solo del portal */
   SAP_VEN = ev.source;
   try{
-    if(ev.data.t==='cab')     await sapRecibeCabeceras(ev.data.datos);
+    if(ev.data.t==='cab')     await sapRecibeCabeceras(ev.data.datos, ev.data.desde);
     else if(ev.data.t==='lineas') await sapRecibeLineas(ev.data.datos);
   }catch(e){
     sapDi('<div class="note" style="margin:0;color:var(--bad)"><b>No se pudo actualizar:</b> '+esc(e.message||e)+'</div>');
@@ -1007,12 +1017,19 @@ function sapAvisaListo(){
   window.opener.postMessage({reqcie:1,t:'listo'},'*');
 }
 
-async function sapRecibeCabeceras(cab){
+async function sapRecibeCabeceras(cab, desde){
   sapDi('<div class="note" style="margin:0">Llegaron <b>'+cab.length+'</b> requisiciones abiertas de SAP. Comparando…</div>');
   const B=new Map(D.sap.map(x=>[+x.num_req,x]));
   const P=new Map(cab.map(x=>[+x.DocNum,x]));
   SAP_CAB={P, nuevas:[...P.keys()].filter(n=>!B.has(n))};
-  SAP_CAB.cerradas = D.sap.filter(x=>x.estado==='O'&&!x.cancelada&&!P.has(+x.num_req)).map(x=>+x.num_req);
+  /* Solo se puede concluir algo de las requisiciones que de verdad se
+     consultaron: una mas vieja que el tramo leido no aparece en la lista
+     por estar fuera de rango, no por haberse cerrado. Tocarla seria
+     marcarla mal. */
+  SAP_CAB.cerradas = D.sap.filter(x=>x.estado==='O' && !x.cancelada && !P.has(+x.num_req)
+                      && (!desde || (x.fecha||'') >= desde)).map(x=>+x.num_req);
+  SAP_CAB.fuera = D.sap.filter(x=>x.estado==='O' && !x.cancelada && !P.has(+x.num_req)
+                      && desde && (x.fecha||'') < desde).length;
   SAP_CAB.avanzaron= [...P.values()].filter(x=>B.has(+x.DocNum) &&
       (+B.get(+x.DocNum).lineas_conv||0)!==(+x.lineasConvertidas||0));
   const pedir = SAP_CAB.nuevas.map(n=>P.get(n).DocEntry)
@@ -1063,7 +1080,9 @@ async function sapGuarda(lineas){
     '<b>'+avanzaron.length+'</b> con avance de surtido<br>'+
     '<b>'+nP+'</b> partidas guardadas</div>'+
     '<div class="hint" style="margin-top:10px">El portal solo lista las abiertas, así que de las que '+
-    'salieron no dice si se cerraron o se cancelaron: quedan como cerradas.</div>'+
+    'salieron no dice si se cerraron o se cancelaron: quedan como cerradas.'+
+    (SAP_CAB.fuera ? '<br>'+SAP_CAB.fuera+' abierta(s) quedaron fuera del tramo que SAP deja consultar '+
+      '(tope de 3 años por consulta): se dejaron como estaban, sin tocarlas.' : '')+'</div>'+
     '<div style="margin-top:14px"><button class="btn" onclick="location.href=location.pathname">Ver los datos al día</button></div>');
   if(SAP_VEN) SAP_VEN.postMessage({reqcie:1,t:'fin',texto:'Listo: '+t},'*');
 }
