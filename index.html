@@ -1424,6 +1424,29 @@ async function excelDeFolio(folio, boton, aviso){
 }
 
 /* ══════════ SEGUIMIENTO ══════════ */
+/* Las 12,682 partidas de SAP no caben en el navegador, así que el artículo
+   se busca en la base. La columna `busqueda` ya viene sin acentos, por eso
+   "admision" encuentra "Filtro de admisión". */
+const BUS={q:'',reqs:null,hit:new Map(),cargando:false,t:null,err:''};
+const sinAc = s => String(s==null?'':s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+
+async function buscaArticuloSAP(txt){
+  const t = sinAc(txt);
+  if(t.length < 3){ BUS.q=''; BUS.reqs=null; BUS.err=''; BUS.hit.clear(); BUS.cargando=false; pintaSeg(); return; }
+  if(t === BUS.q && BUS.reqs) return;                 /* ya lo tenemos */
+  BUS.cargando=true; BUS.err=''; pintaSeg();
+  const patron = '%' + t.replace(/[%_\\]/g,'\\$&') + '%';
+  const {data,error} = await sb.from('req_sap_partidas')
+    .select('num_req,codigo_sap,descripcion').like('busqueda',patron).limit(4000);
+  if(sinAc($('sgQ').value) !== t) return;              /* ya escribió otra cosa */
+  BUS.cargando=false;
+  if(error){ BUS.reqs=null; BUS.err='No se pudo buscar el artículo'; pintaSeg(); return; }
+  BUS.q=t; BUS.reqs=new Set(); BUS.hit.clear();
+  (data||[]).forEach(x=>{ BUS.reqs.add(x.num_req);
+    if(!BUS.hit.has(x.num_req)) BUS.hit.set(x.num_req, x.descripcion || x.codigo_sap || ''); });
+  pintaSeg();
+}
+
 function pintaSeg(){
   const conFolio = new Map();
   D.amar.forEach(a=>{ if(!conFolio.has(a.num_req)) conFolio.set(a.num_req,[]);
@@ -1437,6 +1460,7 @@ function pintaSeg(){
     kpi(num(conFolio.size),'Amarradas a un folio','de aquí salieron');
 
   const s=$('sgS').value, e=$('sgE').value, am=$('sgA').value, q=nrm($('sgQ').value);
+  const porArticulo = BUS.reqs && BUS.q && BUS.q === sinAc($('sgQ').value);
   let r=D.sap.filter(x=>{
     if(s!=='Todas' && x.serie!==s) return false;
     if(e==='Abiertas'   && !(x.estado==='O' && !x.cancelada)) return false;
@@ -1444,7 +1468,11 @@ function pintaSeg(){
     if(e==='Canceladas' && !x.cancelada) return false;
     if(am==='Con folio' && !conFolio.has(x.num_req)) return false;
     if(am==='Sin folio' &&  conFolio.has(x.num_req)) return false;
-    if(q && nrm([x.num_req,x.solicitante,x.serie].join(' ')).indexOf(q)<0) return false;
+    if(q){
+      const aqui = nrm([x.num_req,x.solicitante,x.serie].join(' ')).indexOf(q)>=0;
+      const porArt = porArticulo && BUS.reqs.has(x.num_req);
+      if(!aqui && !porArt) return false;
+    }
     return true;
   });
   const ver=r.slice(0,TOPE.seg);
@@ -1452,7 +1480,10 @@ function pintaSeg(){
     const est = x.cancelada ? ['CANCELADA','p-ba'] : x.estado==='O' ? ['abierta','p-wa'] : ['cerrada','p-ok'];
     const fo = conFolio.get(x.num_req);
     return '<tr class="clic" data-req="'+x.num_req+'"><td class="tag">'+esc(x.serie)+'</td>'+
-      '<td><b class="mono">'+x.num_req+'</b></td>'+
+      '<td><b class="mono">'+x.num_req+'</b>'+
+        (porArticulo && BUS.hit.has(x.num_req)
+          ? '<div style="font-size:11px;color:var(--acc);margin-top:3px;max-width:240px;'+
+            'line-height:1.35;font-weight:500">'+esc(BUS.hit.get(x.num_req).slice(0,72))+'</div>' : '')+'</td>'+
       '<td>'+fx(x.fecha)+'</td><td style="color:var(--tx3)">'+dias(x.fecha)+'</td>'+
       '<td style="font-size:12px">'+esc(x.solicitante||'')+'</td>'+
       '<td>'+(x.lineas_conv||0)+' / '+(x.lineas_total||0)+'</td>'+
@@ -1460,9 +1491,14 @@ function pintaSeg(){
       '<td>'+(fo?'<span class="pill p-ac">'+fo.join(', ')+'</span>':'<span style="color:var(--tx3)">—</span>')+'</td>'+
       '<td><span class="pill '+est[1]+'">'+est[0]+'</span></td></tr>';
   }).join('') : '<tr><td colspan="9"><div class="empty"><b>Nada con ese filtro</b>Prueba quitando alguno</div></td></tr>';
-  $('segN').textContent = (ver.length<r.length
+  $('segN').innerHTML = (ver.length<r.length
       ? 'Viendo '+num(ver.length)+' de '+num(r.length)+' · baja para traer más. '
-      : num(r.length)+' requisición(es). ') + 'Haz clic en una para ver sus partidas.';
+      : num(r.length)+' requisición(es). ') +
+    (BUS.cargando ? '<b style="color:var(--acc)">Buscando el artículo…</b> '
+     : BUS.err ? '<b style="color:var(--bad)">'+BUS.err+'</b> '
+     : porArticulo && BUS.reqs.size ? '<b style="color:var(--acc)">'+num(BUS.reqs.size)+
+         ' trae'+(BUS.reqs.size===1?'':'n')+' ese artículo.</b> ' : '') +
+    'Haz clic en una para ver sus partidas.';
   masAlBajar('seg','#seg .wrap', pintaSeg);
   $('tReq').querySelectorAll('tr.clic').forEach(tr=>tr.onclick=()=>abreReq(+tr.dataset.req));
 
@@ -1481,7 +1517,14 @@ function pintaSeg(){
     bloque('Folios sin requisición', sinReq.length,'nunca se abrieron en SAP','tx2')+'</div>';
 }
 ['sgS','sgE','sgA'].forEach(x=>$(x).onchange=()=>{TOPE.seg=200; pintaSeg();});
-$('sgQ').oninput=()=>{TOPE.seg=200; pintaSeg();};
+$('sgQ').oninput=()=>{
+  TOPE.seg=200;
+  clearTimeout(BUS.t);
+  const v=$('sgQ').value;
+  if(sinAc(v).length<3){ BUS.q=''; BUS.reqs=null; BUS.err=''; BUS.cargando=false; }
+  BUS.t=setTimeout(()=>buscaArticuloSAP(v), 350);
+  pintaSeg();
+};
 
 /* ══════════ CATÁLOGO ══════════ */
 function pintaCat(){
