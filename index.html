@@ -242,6 +242,7 @@ html[data-tema="oscuro"] .vermas{text-align:center;padding:14px;color:var(--tx2)
     <h1>Prerequisiciones · Unidad Cieneguita</h1>
     <div class="sub">Minera Río Tinto</div>
   </div>
+  <button class="btn" id="bSAP" style="margin-right:10px;font-size:12.5px;padding:8px 15px">Actualizar desde SAP</button>
   <button id="bTema" title="Cambiar a modo oscuro">☾</button>
   <div class="user">
     <div class="av" id="uAv">··</div>
@@ -249,6 +250,18 @@ html[data-tema="oscuro"] .vermas{text-align:center;padding:14px;color:var(--tx2)
     <button class="salir" id="bSalir">salir</button>
   </div>
 </header>
+
+<div id="capaSAP" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);
+     z-index:900;align-items:flex-start;justify-content:center;padding:40px 18px;overflow:auto">
+  <div style="background:var(--pa);border-radius:14px;max-width:660px;width:100%;
+       padding:26px 28px;box-shadow:0 18px 50px rgba(0,0,0,.3)">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px">
+      <h2 style="margin:0">Actualizar desde SAP</h2>
+      <button class="btn gh" id="xSAP" style="padding:6px 12px">cerrar</button>
+    </div>
+    <div id="sapCuerpo" style="margin-top:16px"></div>
+  </div>
+</div>
 
 <nav>
   <button class="on" data-p="nueva">Nueva Requisición</button>
@@ -538,6 +551,7 @@ async function carga(){
     return {cod:a[0], nom:n, k:' '+n+' '+n.replace(/[^a-z0-9]+/g,' ')+' '}; });
 
   armaListas(); pintaP(); pintaFol(); pintaSeg(); pintaCat();
+  sapAvisaListo();   /* si llegamos desde el marcador, avisarle que ya estamos */
 }
 
 /* ══════════ LISTAS ══════════ */
@@ -909,6 +923,179 @@ function buscaArt(q, lim){
   out.sort((a,b)=>b[0]-a[0]);
   return out.slice(0,lim||50).map(x=>D.art[x[1]]);
 }
+
+/* ══════════ ACTUALIZAR DESDE SAP ══════════ */
+/* El portal de SAP vive en http:// y este Flash en https://. Chrome prohibe
+   que una pagina segura le pida datos a una insegura, asi que desde aqui NO
+   se puede llamar al portal ni saber si estas en la red. La vuelta es un
+   marcador que corre EN el portal: el lee (con tu propia sesion de SAP) y
+   nos manda los datos por postMessage; aqui se comparan y se guardan con tu
+   sesion de Google, o sea respetando los permisos de siempre. */
+const SAP_PORTAL = 'http://192.168.1.75:5173';
+const SAP_API    = 'http://192.168.1.75:3000/api/seguimiento-compras';
+const SAP_EMPRESA= 'Cmining';
+
+function sapDi(html){ const c=$('sapCuerpo'); if(c) c.innerHTML=html; }
+function sapAbre(){ $('capaSAP').style.display='flex'; }
+function sapCierra(){ $('capaSAP').style.display='none'; }
+
+/* El marcador, generado aqui para que siempre apunte a esta misma pagina */
+function sapMarcador(){
+  const destino = location.origin + location.pathname;
+  const cuerpo = `(async()=>{
+ if(!location.origin.startsWith('${SAP_PORTAL}')){alert('Primero abre el portal de SAP (${SAP_PORTAL}) y ahi le das clic a este marcador.');return;}
+ const tk=localStorage.getItem('sap_token');
+ if(!tk){alert('No encuentro tu sesion del portal. Inicia sesion en el portal y vuelve a darle clic.');return;}
+ const H={Authorization:'Bearer '+tk};
+ const av=document.createElement('div');
+ av.style.cssText='position:fixed;right:16px;bottom:16px;z-index:999999;background:#111;color:#fff;padding:12px 18px;border-radius:10px;font:13px system-ui;box-shadow:0 8px 24px rgba(0,0,0,.35)';
+ av.textContent='Leyendo requisiciones de SAP...'; document.body.appendChild(av);
+ const di=t=>av.textContent=t;
+ let cab;
+ try{
+  const r=await fetch('${SAP_API}/requisiciones-pendientes?desde=2020-01-01&hasta=2099-12-31',{headers:H});
+  if(!r.ok) throw new Error('el portal contesto '+r.status);
+  cab=(await r.json()).filter(x=>x.empresa==='${SAP_EMPRESA}');
+ }catch(e){ di('No pude leer SAP: '+e.message); setTimeout(()=>av.remove(),6000); return; }
+ di(cab.length+' requisiciones abiertas. Abriendo el Flash...');
+ const w=window.open('${destino}#sap','_blank');
+ if(!w){ di('Chrome bloqueo la ventana. Permite ventanas emergentes para este sitio y vuelve a intentar.'); setTimeout(()=>av.remove(),9000); return; }
+ let cerrado=false;
+ const fin=()=>{cerrado=true; setTimeout(()=>av.remove(),5000);};
+ window.addEventListener('message',async ev=>{
+  if(cerrado||!ev.data||!ev.data.reqcie) return;
+  const m=ev.data;
+  if(m.t==='listo'){ di('Mandando '+cab.length+' requisiciones...'); w.postMessage({reqcie:1,t:'cab',datos:cab},'*'); }
+  else if(m.t==='pideLineas'){
+    di('Bajando partidas de '+m.entries.length+' requisiciones...');
+    const out={};
+    for(let i=0;i<m.entries.length;i++){
+      const e=m.entries[i];
+      try{ const q=await fetch('${SAP_API}/lineas-requisicion?empresa=${SAP_EMPRESA}&docEntry='+e,{headers:H});
+           out[e]=q.ok? await q.json() : []; }catch(_){ out[e]=[]; }
+      if(i%5===0) di('Partidas '+(i+1)+' de '+m.entries.length+'...');
+    }
+    w.postMessage({reqcie:1,t:'lineas',datos:out},'*');
+  }
+  else if(m.t==='fin'){ di(m.texto); fin(); }
+  else if(m.t==='error'){ di('El Flash dijo: '+m.texto); fin(); }
+ });
+ setTimeout(()=>{ if(!cerrado){ di('El Flash no contesto. Revisa que hayas entrado con tu correo.'); fin(); } },120000);
+})()`;
+  return 'javascript:' + encodeURIComponent(cuerpo);
+}
+
+/* Lo que se recibe del marcador */
+let SAP_VEN=null, SAP_CAB=null;
+window.addEventListener('message', async ev=>{
+  if(!ev.data || !ev.data.reqcie) return;
+  if(!String(ev.origin).startsWith(SAP_PORTAL)) return;      /* solo del portal */
+  SAP_VEN = ev.source;
+  try{
+    if(ev.data.t==='cab')     await sapRecibeCabeceras(ev.data.datos);
+    else if(ev.data.t==='lineas') await sapRecibeLineas(ev.data.datos);
+  }catch(e){
+    sapDi('<div class="note" style="margin:0;color:var(--bad)"><b>No se pudo actualizar:</b> '+esc(e.message||e)+'</div>');
+    if(SAP_VEN) SAP_VEN.postMessage({reqcie:1,t:'error',texto:String(e.message||e)},'*');
+  }
+});
+
+function sapAvisaListo(){
+  if(location.hash!=='#sap' || !window.opener) return;
+  sapAbre();
+  sapDi('<div class="note" style="margin:0">Conectado con el portal. Esperando los datos…</div>');
+  window.opener.postMessage({reqcie:1,t:'listo'},'*');
+}
+
+async function sapRecibeCabeceras(cab){
+  sapDi('<div class="note" style="margin:0">Llegaron <b>'+cab.length+'</b> requisiciones abiertas de SAP. Comparando…</div>');
+  const B=new Map(D.sap.map(x=>[+x.num_req,x]));
+  const P=new Map(cab.map(x=>[+x.DocNum,x]));
+  SAP_CAB={P, nuevas:[...P.keys()].filter(n=>!B.has(n))};
+  SAP_CAB.cerradas = D.sap.filter(x=>x.estado==='O'&&!x.cancelada&&!P.has(+x.num_req)).map(x=>+x.num_req);
+  SAP_CAB.avanzaron= [...P.values()].filter(x=>B.has(+x.DocNum) &&
+      (+B.get(+x.DocNum).lineas_conv||0)!==(+x.lineasConvertidas||0));
+  const pedir = SAP_CAB.nuevas.map(n=>P.get(n).DocEntry)
+    .concat(SAP_CAB.avanzaron.map(x=>x.DocEntry));
+  if(!pedir.length) return sapGuarda({});
+  sapDi('<div class="note" style="margin:0"><b>'+SAP_CAB.nuevas.length+'</b> nuevas · <b>'+
+    SAP_CAB.cerradas.length+'</b> que se cerraron · <b>'+SAP_CAB.avanzaron.length+
+    '</b> con avance.<br>Pidiendo las partidas…</div>');
+  SAP_VEN.postMessage({reqcie:1,t:'pideLineas',entries:pedir},'*');
+}
+const sapRecibeLineas = lin => sapGuarda(lin);
+
+async function sapGuarda(lineas){
+  const {P, nuevas, cerradas, avanzaron} = SAP_CAB;
+  const filas = n => { const x=P.get(n); return {
+    num_req:+x.DocNum, serie:x.SeriesName||null, fecha:(x.DocDate||'').slice(0,10),
+    solicitante:x.solicitante||null, monto:+x.docTotal||0, estado:'O',
+    cancelada:x.CANCELED==='Y', lineas_conv:+x.lineasConvertidas||0, lineas_total:+x.lineasTotal||0 }; };
+  const cambios = nuevas.map(filas).concat(avanzaron.map(x=>filas(+x.DocNum)));
+  let nP=0;
+  if(cambios.length){
+    const {error} = await sb.from('req_sap_requisiciones').upsert(cambios,{onConflict:'num_req'});
+    if(error) throw error;
+    const pts=[];
+    for(const [entry,ls] of Object.entries(lineas||{})){
+      const cab=[...P.values()].find(x=>String(x.DocEntry)===String(entry));
+      if(!cab) continue;
+      (ls||[]).forEach((l,i)=>pts.push({
+        num_req:+cab.DocNum, linea:(+l.LineNum||i)+1,
+        codigo_sap:l.ItemCode||null, descripcion:String(l.descripcion||'').slice(0,400),
+        cantidad:+l.cantidad||0, pendiente:+l.pendiente||0, um:l.unidad||null,
+        estado:l.LineStatus||null, num_oc:l.ocDocNum||null}));
+    }
+    if(pts.length){
+      const {error:e2} = await sb.from('req_sap_partidas').upsert(pts,{onConflict:'num_req,linea'});
+      if(e2) throw e2;
+      nP=pts.length;
+    }
+  }
+  if(cerradas.length){
+    const {error:e3} = await sb.from('req_sap_requisiciones').update({estado:'C'}).in('num_req',cerradas);
+    if(e3) throw e3;
+  }
+  const t = nuevas.length+' nueva(s), '+cerradas.length+' cerrada(s), '+avanzaron.length+' con avance';
+  sapDi('<div class="note" style="margin:0"><b>Listo.</b><br>'+
+    '<b>'+nuevas.length+'</b> requisición(es) nueva(s)'+(nuevas.length?': '+nuevas.join(', '):'')+'<br>'+
+    '<b>'+cerradas.length+'</b> que ya no están abiertas'+(cerradas.length?': '+cerradas.join(', '):'')+'<br>'+
+    '<b>'+avanzaron.length+'</b> con avance de surtido<br>'+
+    '<b>'+nP+'</b> partidas guardadas</div>'+
+    '<div class="hint" style="margin-top:10px">El portal solo lista las abiertas, así que de las que '+
+    'salieron no dice si se cerraron o se cancelaron: quedan como cerradas.</div>'+
+    '<div style="margin-top:14px"><button class="btn" onclick="location.href=location.pathname">Ver los datos al día</button></div>');
+  if(SAP_VEN) SAP_VEN.postMessage({reqcie:1,t:'fin',texto:'Listo: '+t},'*');
+}
+
+function sapPanelInicio(){
+  sapDi(
+   '<div class="note" style="margin:0">Este Flash <b>no puede llamarle solo al portal de SAP</b>. '+
+   'El portal va por <code>http://</code> y esta página por <code>https://</code>, y Chrome no deja '+
+   'que una página segura le pida datos a una insegura. Por lo mismo tampoco puede saber si estás '+
+   'en la red. La vuelta es este marcador, que corre <b>dentro del portal</b>.</div>'+
+   '<h3 style="margin:20px 0 8px">Una sola vez</h3>'+
+   '<ol style="margin:0;padding-left:20px;line-height:1.85;font-size:13.5px">'+
+   '<li>Enseña la barra de marcadores de Chrome con <b>Ctrl+Shift+B</b>.</li>'+
+   '<li>Arrastra este botón a esa barra:<br><br>'+
+     '<a href="'+sapMarcador()+'" '+
+     'style="display:inline-block;background:var(--acc);color:#fff;padding:9px 18px;border-radius:9px;'+
+     'font-weight:600;text-decoration:none;cursor:grab;font-size:13.5px">⬇ Actualizar SAP</a>'+
+     '<br><br><span class="hint">Arrástralo, no le des clic aquí: aquí no sirve.</span></li></ol>'+
+   '<h3 style="margin:22px 0 8px">Cada vez que quieras actualizar</h3>'+
+   '<ol style="margin:0;padding-left:20px;line-height:1.85;font-size:13.5px">'+
+   '<li>Conéctate a la red <b>MRT PB CIE</b>.</li>'+
+   '<li>Abre <code>'+SAP_PORTAL+'</code> e inicia sesión. Si no abre, no estás en la red.</li>'+
+   '<li>Dale clic al marcador <b>Actualizar SAP</b> de tu barra.</li>'+
+   '<li>Se abre esta página sola y te dice qué entró. Eso es todo.</li></ol>'+
+   '<div class="note" style="margin-top:18px"><b>Qué toca y qué no.</b> Solo <i>lee</i> de SAP: '+
+   'nunca escribe ahí. En la base únicamente agrega requisiciones nuevas, marca como cerradas '+
+   'las que ya no aparecen abiertas, y actualiza el avance de surtido. No toca tus folios, '+
+   'ni tus partidas, ni el catálogo.</div>');
+}
+$('bSAP').onclick = ()=>{ sapAbre(); sapPanelInicio(); };
+$('xSAP').onclick = sapCierra;
+$('capaSAP').onclick = e=>{ if(e.target===$('capaSAP')) sapCierra(); };
 
 /* ══════════ CAPTURA ══════════ */
 const MIN_FILAS=10;
