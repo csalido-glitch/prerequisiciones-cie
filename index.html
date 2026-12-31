@@ -734,6 +734,40 @@ const xmlSeguro = s => String(s == null ? '' : s)
   .replace(/"/g, '&quot;').replace(/\x00-\x08|\x0b|\x0c|\x0e-\x1f/g, '');
 
 /* ---------- lo que se ve en el Excel ---------- */
+const XLS_MAX_REQ = 4, XLS_MAX_SP = 14;
+
+/* El bloque de seguimiento que va debajo del formato, en la última hoja.
+   Si el folio no tiene requisición en SAP, todo queda en blanco. */
+function armaSeguimiento(v, seg, sapPartidas) {
+  const hay = seg && seg.length;
+  v['SG_TITULO']  = hay ? 'SEGUIMIENTO EN SAP' : '';
+  v['SG_TITULO2'] = hay && sapPartidas.length ? 'PARTIDAS EN SAP' : '';
+  for (let i = 1; i <= XLS_MAX_REQ; i++) {
+    const r = hay ? seg[i - 1] : null;
+    v[`SG_R${i}_NUM`] = r ? ((r.serie ? r.serie + ' - ' : '') + r.num_req) : '';
+    v[`SG_R${i}_FEC`] = r ? (r.fechaTexto || '') : '';
+    v[`SG_R${i}_EST`] = r ? (r.estado || '') : '';
+    v[`SG_R${i}_SOL`] = r ? (r.solicitante || '') : '';
+    v[`SG_R${i}_IMP`] = r ? (r.importe || '') : '';
+    v[`SG_R${i}_PAR`] = r ? `${r.surtidas || 0} de ${r.total || 0}` : '';
+  }
+  for (let i = 1; i <= XLS_MAX_SP; i++) {
+    const p = sapPartidas[i - 1];
+    v[`SG_P${i}_N`]   = p ? String(i) : '';
+    v[`SG_P${i}_COD`] = p ? (p.codigo_sap || '') : '';
+    v[`SG_P${i}_REQ`] = p ? String(p.num_req || '') : '';
+    v[`SG_P${i}_DES`] = p ? (p.descripcion || '') : '';
+    v[`SG_P${i}_CAN`] = p ? String(p.cantidad ?? '') : '';
+    v[`SG_P${i}_FAL`] = p ? (+p.pendiente > 0 ? String(p.pendiente) : '') : '';
+    v[`SG_P${i}_OC`]  = p ? String(p.num_oc || '') : '';
+  }
+  v['SG_NOTA'] = !hay
+    ? ''
+    : (sapPartidas.length > XLS_MAX_SP
+        ? `Se muestran las primeras ${XLS_MAX_SP} de ${sapPartidas.length} partidas que SAP tiene de estas requisiciones.`
+        : 'Tomado de SAP el ' + new Date().toLocaleDateString('es-MX') + '.');
+}
+
 function armaValores(f, partidas, nHojas) {
   const v = {
     FOLIO: f.folio == null ? '' : String(f.folio),
@@ -759,6 +793,7 @@ function armaValores(f, partidas, nHojas) {
     /* el comentario solo en la primera hoja */
     v[P_COMENT(h)] = h === 1 ? (f.comentarios || '') : '';
   }
+  armaSeguimiento(v, f.seguimiento || [], f.sapPartidas || []);
   return v;
 }
 const P_COMENT = h => `H${h}_COMENT`;
@@ -1218,7 +1253,13 @@ async function abreFolio(folio){
         {folio:f.folio, centro_costo:f.centro_costo, centro_benef:f.centro_benef,
          presupuesto:f.presupuesto, prioridad:f.prioridad||'Normal', solicita:f.solicita,
          comentarios:f.comentarios, fechaTexto:fx(f.fecha),
-         num_req:(f.requisiciones||'').split(',')[0].trim()},
+         num_req:(f.requisiciones||'').split(',')[0].trim(),
+         seguimiento: S.map(x=>({serie:x.serie, num_req:x.num_req, fechaTexto:fx(x.fecha_req),
+            estado:x.estado_sap, solicitante:x.solicitante, importe:mny(x.monto),
+            surtidas:x.lineas_conv, total:x.lineas_total})),
+         sapPartidas: SP.map(x=>({num_req:x.num_req, codigo_sap:x.codigo_sap,
+            descripcion:x.descripcion, cantidad:x.cantidad, pendiente:x.pendiente,
+            num_oc:x.num_oc}))},
         P.map(x=>({codigo_sap:x.codigo_sap, descripcion:x.descripcion,
                    cantidad:x.cantidad, um:x.um, no_parte:x.no_parte})));
     }
@@ -1276,8 +1317,11 @@ async function abreReq(numReq){
     } else {
       h += '<div style="display:flex;gap:9px;flex-wrap:wrap">'+ A.map(a=>
         '<button class="btn gh" data-folio="'+a.folio+'" style="font-size:12.5px;padding:7px 14px">'+
-        'Folio '+a.folio+'</button>').join('') +'</div>'+
-        '<div class="hint" style="margin:9px 0 0">Haz clic para pasar al folio.</div>';
+        'Ver folio '+a.folio+'</button>'+
+        '<button class="btn" data-xls="'+a.folio+'" style="font-size:12.5px;padding:7px 14px">'+
+        'Excel del folio '+a.folio+'</button>').join('') +'</div>'+
+        '<div class="hint" style="margin:9px 0 0" id="reqXlsAviso">El Excel sale con el formato de '+
+        'siempre y este seguimiento debajo.</div>';
     }
 
     /* las partidas */
@@ -1310,9 +1354,50 @@ async function abreReq(numReq){
     $('cjC').innerHTML = h;
     $('cjC').querySelectorAll('[data-folio]').forEach(b=>
       b.onclick=()=>{ cierraCajon(); setTimeout(()=>abreFolio(+b.dataset.folio), 240); });
+    $('cjC').querySelectorAll('[data-xls]').forEach(b=>
+      b.onclick=()=>excelDeFolio(+b.dataset.xls, b, $('reqXlsAviso')));
   }catch(err){
     $('cjC').innerHTML = '<div class="err">No se pudo traer el detalle: '+esc(err.message||err)+'</div>';
   }
+}
+
+/* Baja el Excel de un folio sin salir de Seguimiento SAP. */
+async function excelDeFolio(folio, boton, aviso){
+  const antes = boton.textContent;
+  boton.disabled = true; boton.textContent = 'Armando…';
+  try{
+    const f = D.fol.find(x=>+x.folio===folio);
+    if(!f) throw new Error('No encuentro el folio '+folio+' aquí.');
+    const [par, seg] = await Promise.all([
+      sb.from('req_partidas').select('n,codigo_sap,descripcion,cantidad,um,no_parte')
+        .eq('folio',folio).order('n'),
+      sb.from('req_v_seguimiento').select('*').eq('folio',folio)
+    ]);
+    if(par.error) throw par.error;
+    const S = (seg.error? [] : (seg.data||[]));
+    let SP = [];
+    if(S.length){
+      const q = await sb.from('req_sap_partidas')
+        .select('num_req,linea,codigo_sap,descripcion,cantidad,pendiente,num_oc')
+        .in('num_req',[...new Set(S.map(x=>x.num_req))]).order('num_req').order('linea');
+      if(!q.error) SP = q.data||[];
+    }
+    const r = await exportaExcel({
+      folio:f.folio, centro_costo:f.centro_costo, centro_benef:f.centro_benef,
+      presupuesto:f.presupuesto, prioridad:f.prioridad||'Normal', solicita:f.solicita,
+      comentarios:f.comentarios, fechaTexto:fx(f.fecha),
+      num_req:(f.requisiciones||'').split(',')[0].trim(),
+      seguimiento:S.map(x=>({serie:x.serie,num_req:x.num_req,fechaTexto:fx(x.fecha_req),
+        estado:x.estado_sap,solicitante:x.solicitante,importe:mny(x.monto),
+        surtidas:x.lineas_conv,total:x.lineas_total})),
+      sapPartidas:SP
+    }, (par.data||[]));
+    if(aviso) aviso.textContent = r.nombre+' · '+r.partidas+' partida'+(r.partidas===1?'':'s')+
+      ' en '+r.hojas+' hoja'+(r.hojas===1?'':'s')+', con el seguimiento abajo';
+  }catch(e){
+    if(aviso){ aviso.textContent = e.message||e; aviso.style.color='var(--bad)'; }
+  }
+  boton.disabled=false; boton.textContent=antes;
 }
 
 /* ══════════ SEGUIMIENTO ══════════ */
