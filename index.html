@@ -1050,7 +1050,10 @@ function sapMarcador(){
 function foliosEnComentario(txt, fechaReq){
   const out=new Set();
   if(!txt) return out;
-  const re=/(?:folios?|prerr?equisici[oó]n(?:es)?|prerr?eq|preq|\bf)\s*(?:n[oº°.]*|num(?:ero)?|#|:|-|\.)*\s*(\d{1,4})/gi;
+  /* NADA de "F-368": en la mina "F-250", "F-100" y "F2" son camionetas Ford
+     y retros, no folios. Se probo contra los comentarios reales y daba 5 de 5
+     falsos positivos. Solo palabras que no se confunden con nada. */
+  const re=/(?:folios?|prerr?equisici[oó]n(?:es)?|prerr?eq|preq)\s*(?:n[oº°.]*|num(?:ero)?|#|:|-|\.)*\s*(\d{1,4})/gi;
   let m;
   while((m = re.exec(String(txt))) !== null){
     const n = +m[1];
