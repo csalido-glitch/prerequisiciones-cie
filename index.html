@@ -770,6 +770,7 @@ function armaSeguimiento(v, seg, sapPartidas) {
 
 function armaValores(f, partidas, nHojas) {
   const v = {
+    TITULO: f.titulo || (f.folio != null ? 'FOLIO N°-' + f.folio : 'REQUISICIÓN'),
     FOLIO: f.folio == null ? '' : String(f.folio),
     CC: f.centro_costo || '', CB: f.centro_benef || '',
     PRESU: f.presupuesto || '', FECHA: f.fechaTexto || '',
@@ -824,7 +825,8 @@ async function exportaExcel(folio, partidas) {
     salida.push({ nombre: p.nombre, crudo });
   }
   const blob = await zipCierra(salida);
-  const nombre = `Requisicion_${folio.folio || 'sin_folio'}.xlsx`;
+  const nombre = folio.nombreArchivo ||
+    `Requisicion_${folio.folio != null ? folio.folio : 'sin_folio'}.xlsx`;
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url; a.download = nombre; document.body.appendChild(a);
@@ -1309,19 +1311,27 @@ async function abreReq(numReq){
         '<div><b>Partidas surtidas</b>'+(r.lineas_conv||0)+' de '+(r.lineas_total||0)+'</div>'+
       '</div>';
 
+    /* descargar: siempre hay algo que bajar */
+    h += '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:18px">'+
+      '<button class="btn" id="reqXls">Descargar Excel</button>'+
+      '<span id="reqXlsAviso" style="font-size:12.5px;color:var(--tx2)"></span></div>';
+
     /* de qué folios salió */
     h += '<h3>De dónde salió</h3>';
     if(!A.length){
       h += '<div class="note" style="margin:0">Esta requisición <b>no está amarrada a ningún folio</b> '+
-           'de prerequisición. O se abrió directo en SAP, o todavía no se amarra aquí.</div>';
+           'de prerequisición. O se abrió directo en SAP, o todavía no se amarra aquí.<br><br>'+
+           'El Excel de arriba sale igual, con el formato de siempre y lo que SAP tiene de esta '+
+           'requisición. Lo que solo vive en el folio —centro de costo, presupuesto, comentarios— '+
+           'queda en blanco, porque de aquí no se sabe.</div>';
     } else {
       h += '<div style="display:flex;gap:9px;flex-wrap:wrap">'+ A.map(a=>
         '<button class="btn gh" data-folio="'+a.folio+'" style="font-size:12.5px;padding:7px 14px">'+
         'Ver folio '+a.folio+'</button>'+
-        '<button class="btn" data-xls="'+a.folio+'" style="font-size:12.5px;padding:7px 14px">'+
+        '<button class="btn gh" data-xls="'+a.folio+'" style="font-size:12.5px;padding:7px 14px">'+
         'Excel del folio '+a.folio+'</button>').join('') +'</div>'+
-        '<div class="hint" style="margin:9px 0 0" id="reqXlsAviso">El Excel sale con el formato de '+
-        'siempre y este seguimiento debajo.</div>';
+        '<div class="hint" style="margin:9px 0 0">El botón de arriba baja esta requisición tal como '+
+        'está en SAP; estos bajan el folio completo con sus datos de captura.</div>';
     }
 
     /* las partidas */
@@ -1356,6 +1366,19 @@ async function abreReq(numReq){
       b.onclick=()=>{ cierraCajon(); setTimeout(()=>abreFolio(+b.dataset.folio), 240); });
     $('cjC').querySelectorAll('[data-xls]').forEach(b=>
       b.onclick=()=>excelDeFolio(+b.dataset.xls, b, $('reqXlsAviso')));
+    if($('reqXls')) $('reqXls').onclick = () =>
+      bajaExcel($('reqXls'), $('reqXlsAviso'), {
+        titulo: 'REQ. ' + (r.serie? r.serie+' - ':'') + numReq,
+        nombreArchivo: 'SAP_' + (r.serie? r.serie.replace(/[^A-Za-z0-9]/g,'')+'_':'') + numReq + '.xlsx',
+        folio: null, centro_costo: '', centro_benef: '', presupuesto: '',
+        prioridad: 'Normal', solicita: r.solicitante || '', comentarios: '',
+        fechaTexto: fx(r.fecha), num_req: (r.serie? r.serie+' - ':'') + numReq,
+        seguimiento: [{serie:r.serie, num_req:numReq, fechaTexto:fx(r.fecha),
+          estado: est[0], solicitante:r.solicitante, importe:mny(r.monto),
+          surtidas:r.lineas_conv, total:r.lineas_total}],
+        sapPartidas: P
+      }, P.map(x=>({codigo_sap:x.codigo_sap, descripcion:x.descripcion,
+                    cantidad:x.cantidad, um:x.um, no_parte:''})));
   }catch(err){
     $('cjC').innerHTML = '<div class="err">No se pudo traer el detalle: '+esc(err.message||err)+'</div>';
   }
