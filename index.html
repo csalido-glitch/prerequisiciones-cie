@@ -353,8 +353,8 @@ html[data-tema="oscuro"] .vermas{text-align:center;padding:14px;color:var(--tx2)
   </div>
   <div class="note">
     <b>Un folio puede abrirse en varias requisiciones, y una requisición puede juntar varios folios.</b>
-    Por eso la columna no guarda un solo número: el amarre vive aparte, y de los 384 folios de 2026
-    hay 112 amarres contra SAP, todos verificados.
+    Por eso la columna no guarda un solo número: el amarre vive aparte.
+    <span id="notaAmarres"></span>
   </div>
 </section>
 
@@ -1470,10 +1470,18 @@ function filtraFol(){
     return true;
   });
 }
+/* "de 2026" o "de 2026 y 2027": que el texto no envejezca solo */
+function añosDeFolios(){
+  const a=[...new Set(D.fol.map(f=>String(f.fecha||'').slice(0,4)).filter(Boolean))].sort();
+  if(!a.length) return '';
+  if(a.length===1) return 'de '+a[0];
+  if(a.length===2) return 'de '+a[0]+' y '+a[1];
+  return 'desde '+a[0];
+}
 function pintaFol(){
   const r=filtraFol();
   $('kFol').innerHTML =
-    kpi(num(D.fol.length),'Folios capturados','desde el primero de 2026')+
+    kpi(num(D.fol.length),'Folios capturados', añosDeFolios())+
     kpi(num(D.fol.filter(f=>f.estado==='Sin requisición').length),'Sin requisición','no se han abierto en SAP')+
     kpi(num(D.fol.filter(f=>f.estado==='Parcial').length),'Parciales','falta amarrar partidas')+
     kpi(num(D.fol.reduce((a,f)=>a+(+f.n_sin_codigo||0),0)),'Partidas sin código','pendientes de alta');
@@ -1492,6 +1500,16 @@ function pintaFol(){
   $('folN').textContent = (ver.length<r.length
       ? 'Viendo '+num(ver.length)+' de '+num(r.length)+' · baja para traer más. '
       : num(r.length)+' folio(s). ') + 'Haz clic en un folio para ver sus partidas y su seguimiento.';
+  const na=$('notaAmarres');
+  if(na){
+    const porOrigen={};
+    D.amar.forEach(x=>{ const o=(x.origen||'EXCEL'); porOrigen[o]=(porOrigen[o]||0)+1; });
+    const det=Object.entries(porOrigen).sort((x,y)=>y[1]-x[1]).map(([o,n])=>
+      n+(o==='COMENTARIO' ? ' leído del comentario en SAP' : ' del Excel')).join(' y ');
+    const n=D.amar.length;
+    na.textContent = 'De los '+num(D.fol.length)+' folios '+añosDeFolios()+
+      ' hay '+num(n)+(n===1?' amarre':' amarres')+' contra SAP'+(det ? ' ('+det+')' : '')+'.';
+  }
   masAlBajar('fol','#folios .wrap', pintaFol);
   $('tFol').querySelectorAll('tr.clic').forEach(tr=>tr.onclick=()=>abreFolio(+tr.dataset.folio));
 }
