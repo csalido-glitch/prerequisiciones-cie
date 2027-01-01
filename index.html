@@ -540,7 +540,7 @@ async function carga(){
   const sap = await todo('req_sap_requisiciones','num_req,serie,fecha,solicitante,monto,estado,'+
     'cancelada,lineas_conv,lineas_total,comentarios',{c:'num_req',asc:false});
   tx('Trayendo los amarres…');
-  const amar = await todo('req_amarres','folio,num_req,serie');
+  const amar = await todo('req_amarres','folio,num_req,serie,origen');
   try{ const c = await sb.from('req_sap_corridas')
         .select('cuando,quien,nuevas,cerradas,avance,partidas')
         .order('cuando',{ascending:false}).limit(1);
